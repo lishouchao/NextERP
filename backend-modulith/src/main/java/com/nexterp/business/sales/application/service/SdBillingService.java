@@ -4,8 +4,10 @@ import com.nexterp.business.sales.domain.model.SdBillingHdr;
 import com.nexterp.business.sales.domain.model.SdBillingItm;
 import com.nexterp.business.sales.domain.model.SdDeliveryHdr;
 import com.nexterp.business.sales.domain.model.SdDeliveryItm;
+import com.nexterp.business.sales.domain.model.SdSalesOrderHdr;
 import com.nexterp.business.sales.domain.repository.SdBillingHdrRepository;
 import com.nexterp.business.sales.domain.repository.SdDeliveryHdrRepository;
+import com.nexterp.business.sales.domain.repository.SdSalesOrderHdrRepository;
 import com.nexterp.business.sales.dto.BillingDTO;
 import com.nexterp.business.sales.dto.BillingItemDTO;
 import com.nexterp.business.sales.dto.CreateBillingRequest;
@@ -38,6 +40,7 @@ public class SdBillingService {
 
     private final SdBillingHdrRepository billingHdrRepository;
     private final SdDeliveryHdrRepository deliveryHdrRepository;
+    private final SdSalesOrderHdrRepository orderHdrRepository;
     private final ApplicationEventPublisher eventPublisher;
 
     /**
@@ -94,9 +97,10 @@ public class SdBillingService {
                 .tenantId(request.getTenantId())
                 .build();
 
-        // 构建开票项
+        // 构建开票项(先暂存,表头落库拿到主键后回填外键)
         BigDecimal totalNetValue = BigDecimal.ZERO;
         BigDecimal totalTaxAmount = BigDecimal.ZERO;
+        List<SdBillingItm> items = new ArrayList<>();
 
         if (request.getItems() != null) {
             for (CreateBillingRequest.CreateBillingItemRequest itemReq : request.getItems()) {
@@ -120,9 +124,8 @@ public class SdBillingService {
                         .grossValue(grossValue)
                         .deliveryId(itemReq.getDeliveryId())
                         .deliveryItemId(itemReq.getDeliveryItemId())
-                        .billingHdr(hdr)
                         .build();
-                hdr.getItems().add(itm);
+                items.add(itm);
                 totalNetValue = totalNetValue.add(netValue);
                 totalTaxAmount = totalTaxAmount.add(taxAmount);
             }
@@ -135,6 +138,12 @@ public class SdBillingService {
         hdr.setGrossValue(totalGrossValue);
 
         SdBillingHdr saved = billingHdrRepository.save(hdr);
+        for (SdBillingItm itm : items) {
+            itm.setBillingHdrId(saved.getId());
+            itm.setBillingHdr(saved);
+            saved.getItems().add(itm);
+        }
+        billingHdrRepository.save(saved);
         log.info("创建开票凭证成功: billingNumber={}", billingNumber);
 
         return saved.getId();
@@ -267,13 +276,18 @@ public class SdBillingService {
         billingHdrRepository.save(hdr);
         log.info("开票过账成功: id={}, billingNumber={}", id, hdr.getBillingNumber());
 
-        // 发布开票过账事件
+        // 发布开票过账事件(携带订单上下文,供下游状态投影)
+        SdSalesOrderHdr order = hdr.getOrderId() != null
+                ? orderHdrRepository.findById(hdr.getOrderId()).orElse(null)
+                : null;
         eventPublisher.publishEvent(new BillingPostedEvent(
                 hdr.getId(),
                 hdr.getBillingNumber(),
                 hdr.getTenantId(),
                 hdr.getNetValue(),
-                hdr.getTaxAmount()
+                hdr.getTaxAmount(),
+                hdr.getOrderId(),
+                order != null ? order.getOrderNumber() : null
         ));
     }
 

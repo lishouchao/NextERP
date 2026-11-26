@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -24,6 +25,16 @@ public interface SysRoleRepository extends JpaRepository<SysRole, Long>, TenantA
      */
     @Query("SELECT r FROM SysRole r WHERE r.roleCode = :roleCode AND r.tenantId = :tenantId AND r.isDeleted = false")
     Optional<SysRole> findByRoleCode(@Param("roleCode") String roleCode, @Param("tenantId") Long tenantId);
+
+    /**
+     * 根据用户ID查询角色编码列表(JPQL 直查关联表,不依赖实体集合初始化)
+     *
+     * @param userId 用户ID
+     * @return 角色编码列表
+     */
+    @Query("SELECT DISTINCT r.roleCode FROM SysRole r INNER JOIN r.users u " +
+           "WHERE u.id = :userId AND r.status = 1 AND r.isDeleted = false")
+    List<String> findRoleCodesByUserId(@Param("userId") Long userId);
 
     /**
      * 检查角色编码是否存在

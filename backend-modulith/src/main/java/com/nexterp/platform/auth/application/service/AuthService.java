@@ -9,6 +9,7 @@ import com.nexterp.platform.auth.domain.model.SysRole;
 import com.nexterp.platform.auth.domain.model.SysUser;
 import com.nexterp.platform.auth.domain.repository.SysMenuRepository;
 import com.nexterp.platform.auth.domain.repository.SysPermissionRepository;
+import com.nexterp.platform.auth.domain.repository.SysRoleRepository;
 import com.nexterp.platform.auth.domain.repository.SysUserRepository;
 import com.nexterp.platform.auth.infrastructure.security.JwtTokenProvider;
 import com.nexterp.shared.security.context.UserContext;
@@ -42,6 +43,7 @@ public class AuthService {
     private final SysUserRepository userRepository;
     private final SysMenuRepository menuRepository;
     private final SysPermissionRepository permissionRepository;
+    private final SysRoleRepository roleRepository;
     private final JwtTokenProvider jwtTokenProvider;
     private final JwtProperties jwtProperties;
     private final PasswordEncoder passwordEncoder;
@@ -146,14 +148,23 @@ public class AuthService {
     /**
      * 构建用户详情
      *
+     * <p>角色与权限写入令牌声明,供 @PreAuthorize 鉴权使用。</p>
+     *
      * @param user 用户实体
      * @return 用户详情
      */
     private UserInfo buildUserDetails(SysUser user) {
+        // JPQL 直查关联表(实体集合懒加载在该链路不可靠,详见联调记录)
+        List<String> roles = roleRepository.findRoleCodesByUserId(user.getId());
+        List<String> permissions = permissionRepository.findPermissionCodesByUserId(user.getId(), user.getTenantId());
+        log.info("构建用户令牌声明: userId={}, roles={}, permissions={}", user.getId(), roles, permissions.size());
+
         return UserInfo.builder()
             .userId(user.getId())
             .username(user.getUsername())
             .tenantId(user.getTenantId())
+            .roles(roles)
+            .permissions(permissions)
             .build();
     }
 

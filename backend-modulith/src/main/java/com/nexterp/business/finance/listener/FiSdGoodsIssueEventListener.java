@@ -10,6 +10,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.modulith.events.ApplicationModuleListener;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -25,7 +26,7 @@ public class FiSdGoodsIssueEventListener {
     private final FiJournalEntryItmRepository itmRepository;
 
     @ApplicationModuleListener
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
     public void handleGoodsIssuePosted(GoodsIssuePostedEvent event) {
         log.info("收到发货过账事件: deliveryId={}, deliveryNumber={}, tenantId={}, giDate={}",
                 event.deliveryId(), event.deliveryNumber(), event.tenantId(), event.actualGiDate());

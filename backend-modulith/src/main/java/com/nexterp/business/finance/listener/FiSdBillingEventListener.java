@@ -10,6 +10,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.modulith.events.ApplicationModuleListener;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -27,7 +28,7 @@ public class FiSdBillingEventListener {
     private final FiJournalEntryItmRepository itmRepository;
 
     @ApplicationModuleListener
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
     public void handleBillingPosted(BillingPostedEvent event) {
         log.info("收到开票过账事件: billingId={}, billingNumber={}, tenantId={}, netValue={}, taxAmount={}",
                 event.billingId(), event.billingNumber(), event.tenantId(),

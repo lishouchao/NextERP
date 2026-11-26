@@ -31,6 +31,16 @@ public record BillingPostedEvent(
         /**
          * 税额
          */
-        BigDecimal taxAmount
+        BigDecimal taxAmount,
+
+        /**
+         * 关联销售订单ID(下游状态投影用)
+         */
+        Long orderId,
+
+        /**
+         * 关联销售订单号
+         */
+        String orderNumber
 ) {
 }

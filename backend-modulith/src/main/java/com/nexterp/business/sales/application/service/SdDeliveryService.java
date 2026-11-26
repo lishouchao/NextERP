@@ -2,7 +2,9 @@ package com.nexterp.business.sales.application.service;
 
 import com.nexterp.business.sales.domain.model.SdDeliveryHdr;
 import com.nexterp.business.sales.domain.model.SdDeliveryItm;
+import com.nexterp.business.sales.domain.model.SdSalesOrderHdr;
 import com.nexterp.business.sales.domain.repository.SdDeliveryHdrRepository;
+import com.nexterp.business.sales.domain.repository.SdSalesOrderHdrRepository;
 import com.nexterp.business.sales.dto.CreateDeliveryRequest;
 import com.nexterp.business.sales.dto.DeliveryDTO;
 import com.nexterp.business.sales.dto.DeliveryItemDTO;
@@ -20,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -35,6 +38,7 @@ import java.util.stream.Collectors;
 public class SdDeliveryService {
 
     private final SdDeliveryHdrRepository deliveryHdrRepository;
+    private final SdSalesOrderHdrRepository orderHdrRepository;
     private final ApplicationEventPublisher eventPublisher;
 
     /**
@@ -68,7 +72,8 @@ public class SdDeliveryService {
                 .tenantId(request.getTenantId())
                 .build();
 
-        // 构建交货单项
+        // 构建交货单项(先暂存,表头落库拿到主键后回填外键)
+        List<SdDeliveryItm> items = new ArrayList<>();
         if (request.getItems() != null) {
             for (CreateDeliveryRequest.CreateDeliveryItemRequest itemReq : request.getItems()) {
                 SdDeliveryItm itm = SdDeliveryItm.builder()
@@ -83,13 +88,18 @@ public class SdDeliveryService {
                         .slocId(itemReq.getSlocId())
                         .orderId(request.getOrderId())
                         .orderItemId(itemReq.getOrderItemId())
-                        .deliveryHdr(hdr)
                         .build();
-                hdr.getItems().add(itm);
+                items.add(itm);
             }
         }
 
         SdDeliveryHdr saved = deliveryHdrRepository.save(hdr);
+        for (SdDeliveryItm itm : items) {
+            itm.setDeliveryHdrId(saved.getId());
+            itm.setDeliveryHdr(saved);
+            saved.getItems().add(itm);
+        }
+        deliveryHdrRepository.save(saved);
         log.info("创建交货单成功: deliveryNumber={}", deliveryNumber);
 
         // 发布交货单创建事件
@@ -263,12 +273,18 @@ public class SdDeliveryService {
         deliveryHdrRepository.save(hdr);
         log.info("发货过账成功: id={}, deliveryNumber={}", id, hdr.getDeliveryNumber());
 
-        // 发布发货过账事件
+        // 发布发货过账事件(携带订单上下文,供下游状态投影)
+        SdSalesOrderHdr order = hdr.getOrderId() != null
+                ? orderHdrRepository.findById(hdr.getOrderId()).orElse(null)
+                : null;
         eventPublisher.publishEvent(new GoodsIssuePostedEvent(
                 hdr.getId(),
                 hdr.getDeliveryNumber(),
                 hdr.getTenantId(),
-                hdr.getActualGiDate()
+                hdr.getActualGiDate(),
+                hdr.getOrderId(),
+                order != null ? order.getOrderNumber() : null,
+                order != null ? order.getNetValue() : null
         ));
     }
 

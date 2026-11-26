@@ -102,13 +102,11 @@ public class SdSalesOrderService {
                         .plantId(itemReq.getPlantId())
                         .slocId(itemReq.getSlocId())
                         .itemCategory(itemReq.getItemCategory() != null ? itemReq.getItemCategory() : "TAN")
-                        .orderHdr(hdr)
                         .build();
                 items.add(itm);
                 totalNetValue = totalNetValue.add(netValue);
             }
         }
-        hdr.setItems(items);
 
         // 计算金额
         BigDecimal taxAmount = totalNetValue.multiply(new BigDecimal("0.13")); // 默认13%税率
@@ -117,7 +115,16 @@ public class SdSalesOrderService {
         hdr.setTaxAmount(taxAmount);
         hdr.setGrossValue(grossValue);
 
+        // 先保存表头拿到主键,再回填行项目外键(实体采用显式 orderHdrId 设计,
+        // 关联只读 insertable=false,两级保存避免 FK 为空)
+        hdr.setItems(new ArrayList<>());
         SdSalesOrderHdr saved = orderHdrRepository.save(hdr);
+        for (SdSalesOrderItm itm : items) {
+            itm.setOrderHdrId(saved.getId());
+            itm.setOrderHdr(saved);
+            saved.getItems().add(itm);
+        }
+        orderHdrRepository.save(saved);
         log.info("创建销售订单成功: orderNumber={}, netValue={}", orderNumber, totalNetValue);
 
         // 发布订单创建事件
