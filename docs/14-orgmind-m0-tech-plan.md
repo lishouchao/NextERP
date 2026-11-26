@@ -1,0 +1,252 @@
+# 14. OrgMind M0 技术方案 —— 组织状态模型 v0
+
+> 版本:v0.1(2026-11-23)
+> 上游:[13-org-intelligence-vision.md](13-org-intelligence-vision.md)(已拍板:命名 OrgMind、独立内核、SD 试点、本仓库孵化)
+> 代码基线:`backend-modulith/`(feature/spring-modulith-migration 分支)
+
+---
+
+## 1. M0 目标与验收
+
+**目标**:消费 NextERP 领域事件,维护实体状态与基础指标(组织状态模型 v0),并建立本体派生流水线。
+
+| # | 验收标准 |
+|---|---------|
+| A1 | 驾驶舱最小页面实时反映:订单 backlog、开票额、库存量、生产在制(WIP) |
+| A2 | 本体从代码脚本派生,`ontology.json` 带版本(git commit),CI 出 diff 报告 |
+| A3 | **不修改 NextERP 业务代码**完成接入(仅配置/注解级改动) |
+| A4 | 事件消费幂等:重复投递/乱序不产生错误状态(有测试) |
+
+范围:SD(全)、MM/PP(基础投影)。FI/CO 无自有事件(见 §2.3),M0 的"应收/应付"由 SD Billing / MM Invoice 事件派生近似,M1 与 FI 对账。
+
+---
+
+## 2. 现状盘点(backend-modulith)
+
+### 2.1 基础设施
+
+- Spring Boot + **Spring Modulith 1.1.0**(core + JPA starter → 事件发布注册表可用);
+- **spring-boot-starter-amqp 已在依赖**(RabbitMQ 通道现成);
+- 模块边界已用 `package-info.java` 固化:business/{sales, supply, production, finance, controlling, hrm} + platform/{auth, notification, workflow, report} + shared。
+
+### 2.2 事件资产清单(21 个业务事件)
+
+| 模块 | 事件 | 状态语义 |
+|------|------|---------|
+| SD | SalesOrderCreatedEvent / ApprovedEvent / RejectedEvent | 订单生命周期 |
+| SD | CreditCheckPerformedEvent | 信用检查(冻结/放行) |
+| SD | DeliveryCreatedEvent、GoodsIssuePostedEvent | 交付与发货 |
+| SD | BillingCreatedEvent、BillingPostedEvent | 开票与过账 |
+| MM | PurchaseReqCreatedEvent / ApprovedEvent | 采购申请 |
+| MM | PurchaseOrderCreatedEvent / ApprovedEvent | 采购订单 |
+| MM | GoodsReceiptPostedEvent | 收货(库存+) |
+| MM | InvoiceVerifiedEvent | 发票校验(应付) |
+| MM | MaterialCreatedEvent | 物料主数据 |
+| PP | BomCreatedEvent、RoutingCreatedEvent | 主数据 |
+| PP | ProductionOrderCreatedEvent、ProductionOrderStatusChangedEvent | 生产订单 |
+| PP | OperationStartedEvent / CompletedEvent | 工序进度(WIP) |
+
+事件载体为 record,携带业务键(如 orderNumber)、tenantId、金额(netValue)——足够做状态投影与指标。
+
+### 2.3 已验证的事件流
+
+finance 模块已有 5 个跨模块监听器(FiSdBillingEventListener、FiSdGoodsIssueEventListener、FiMmGoodsReceiptEventListener、FiMmInvoiceEventListener、FiMmPurchaseOrderEventListener)——**SD/MM → FI 的事件链路已在生产代码中运转**,证明事件质量可支撑下游投影。FI 自身不发布事件(纯消费者),故"应收"在 M0 由 SD BillingPosted 派生。
+
+---
+
+## 3. 架构与部署形态
+
+```
+┌──────────────── NextERP (backend-modulith, 不改业务代码) ────────────────┐
+│  领域事件 → [Modulith 事件外化 @Externalized] → RabbitMQ (已在依赖)      │
+└────────────────────────────┬─────────────────────────────────────────────┘
+                             │ consume
+┌────────────────────────────▼─────────────────────────────────────────────┐
+│  OrgMind 内核(独立 Spring Boot 服务,本仓库新目录 orgmind/)           │
+│  ingest ─→ projector ─→ metrics ─→ query API(REST/SSE)                  │
+│  (幂等)     (状态投影)   (指标)                                          │
+│  ontology-deriver(CI 独立脚本,扫 backend-modulith 源码 → ontology.json) │
+└────────────────────────────┬─────────────────────────────────────────────┘
+                             │ 同 PG 实例,独立 schema: orgmind
+```
+
+**接入决策**:
+
+- **方案 A(推荐,M0 采用)**:Spring Modulith 事件外化到 RabbitMQ,OrgMind 作为消费者。改动=NextERP 侧加外化注解与配置(满足 A3);RabbitMQ 依赖已存在;
+- 方案 B(兜底):轮询/监听 Modulith `EVENT_PUBLICATION` 表。零注解侵入,但引入库表耦合,保留为方案 A 受阻时的降级路径;
+- M3(行动闭环)前再评估是否切 Kafka 级通道。
+
+**内核目录**(M0 落位,本仓库):
+
+```
+orgmind/
+├── src/main/java/com/orgmind/
+│   ├── ingest/        # RabbitMQ 消费、去重、写入 event_log
+│   ├── projector/     # 事件 → 状态转移(SD/MM/PP 三组投影器)
+│   ├── metrics/       # 指标计算(增量)
+│   ├── query/         # REST + SSE
+│   └── ontology/      # ontology.json 加载与查询
+├── tools/derive-ontology/   # 本体派生脚本(扫 backend-modulith)
+└── pom.xml            # 独立 Maven 工程(与 backend-modulith 同 reactor 或独立)
+```
+
+---
+
+## 4. 存储设计(PG schema: `orgmind`)
+
+```sql
+-- 原始事件(append-only,审计与回放)
+event_log(
+  id bigserial pk, event_type text, event_id text,        -- 业务事件标识(去重键)
+  tenant_id bigint, payload jsonb, occurred_at timestamptz,
+  ingested_at timestamptz default now(),
+  unique(event_type, event_id)
+)
+
+-- 实体状态(投影结果)
+state_entity(
+  id bigserial pk, tenant_id bigint,
+  entity_type text,          -- 'SD.SalesOrder' / 'MM.Material' / 'PP.ProductionOrder'
+  entity_key text,           -- 业务键:orderNumber / materialCode / ...
+  status text, payload jsonb,
+  version bigint, updated_at timestamptz,
+  unique(tenant_id, entity_type, entity_key)
+)
+
+-- 指标
+state_metric(
+  id bigserial pk, tenant_id bigint,
+  metric_key text,           -- 'sd.backlog.amount' / 'mm.stock.qty' / 'pp.wip.count'
+  dims jsonb,                -- {"materialCode":"M01"} / {"salesOrg":"1000"}
+  value numeric, window text,-- 'total' / '2026-11'
+  computed_at timestamptz,
+  unique(tenant_id, metric_key, dims, window)
+)
+```
+
+图存储(AGE)M0 不启用,M1 随 MCP 一起上;本体先以 `ontology.json` 形态服务查询。
+
+### 4.1 SD 投影规则(状态机映射表)
+
+| 事件 | 状态转移(SD.SalesOrder) | 指标副作用 |
+|------|--------------------------|-----------|
+| SalesOrderCreatedEvent | → CREATED | sd.backlog.amount += netValue |
+| SalesOrderApprovedEvent | → APPROVED | — |
+| SalesOrderRejectedEvent | → REJECTED | sd.backlog.amount −= netValue |
+| CreditCheckPerformedEvent | → CREDIT_BLOCKED / CREDIT_RELEASED(按结果) | sd.credit.blocked 记录 |
+| DeliveryCreatedEvent | 行项 → DELIVERY_CREATED | — |
+| GoodsIssuePostedEvent | 行项 → ISSUED | sd.backlog.amount −= netValue(已发部分) |
+| BillingCreatedEvent | → BILLING | — |
+| BillingPostedEvent | → POSTED(闭环) | sd.billed.amount += netValue;**ar.derived +=**(应收派生) |
+
+MM:GoodsReceiptPostedEvent → mm.stock.qty +=、PO → POC/GR/IR 状态与 ap.derived;PP:ProductionOrderStatusChanged / OperationStarted|Completed → pp.wip.count。
+
+> **已知缺口(记入 debt)**:部分事件为表头级(如 netValue 无行级明细),M0 做整单近似;行级事件化列入 M1 前置改造建议。
+
+---
+
+## 5. 本体派生(ontology-deriver)
+
+CI 脚本(独立于两个服务,扫描 backend-modulith 源码):
+
+| 扫描目标 | 生成本体元素 |
+|---------|-------------|
+| `package-info.java`(@ApplicationModule) | Module 节点 |
+| `*/event/*.java`(record) | Event 节点;record 组件 → 参数 schema;JavaDoc 首行 → 中文描述 |
+| `*/domain/model/*.java`(@Entity) | BusinessObject 节点;字段 → 属性;@ManyToOne/@OneToMany → REFERENCES 边 |
+| `*/application/service/*.java`(public 方法) | Action 节点(方法签名 → 参数 schema) |
+
+输出:
+
+- `ontology.json`(git commit 作为版本号,人可评审的 diff);
+- CI 校验:新增/变更事件若无对应投影规则 → **告警失败**,强制"事件-本体-投影"三者同步(A2)。
+
+SAP 对照:`research/sap-database/` 的表 → OrgMind BusinessObject 的 `sapTable` 映射属性(复用 nexterp-vs-s4hana 研究),M0 只做 SD 域示例。
+
+---
+
+## 6. 查询与消费面(M0 最小)
+
+- `GET /api/state/{entityType}?tenant=&status=` — 实体状态列表;
+- `GET /api/metrics?key=sd.backlog.amount&dims=` — 指标;
+- `GET /api/stream`(SSE)— 状态变更推送(驾驶舱实时);
+- 驾驶舱:frontend/ 新增一页(或 M0 先用独立轻量页面)展示四类指标 + 最近事件流;
+- M1 将同一查询面封装为 **MCP server**,Claude 直连。
+
+---
+
+## 7. 里程碑(2 周粒度)
+
+| 周 | 任务 | 出口 |
+|----|------|------|
+| W1–2 | RabbitMQ 事件外化打通;ingest 幂等消费 + event_log;重放测试 | A4 ✓ |
+| W3–4 | SD 投影器 + 指标 + 查询 API + 最小驾驶舱页 | A1(SD)✓ |
+| W5–6 | MM/PP 投影;本体派生脚本 + CI diff | A1 ✓ A2 ✓ |
+| W7–8 | 测试数据回放验收、文档、M1 评审 | M0 关闭 |
+
+---
+
+## 8. 风险与对策
+
+| 风险 | 对策 |
+|------|------|
+| Modulith 1.1.0 事件外化属 incubating 特性 | 方案 B(注册表轮询)兜底;外化配置集中一处便于切换 |
+| 事件粒度不足(表头级) | M0 整单近似并显式标注;行级事件化提 M1 改造 |
+| 乱序/重复投递 | 去重键(event_type+event_id)+ state_entity.version 单调校验 |
+| 多租户串数据 | tenantId 全链路强制(projector 校验缺失即拒收) |
+| 状态漂移(投影 bug) | event_log 保留全量,支持清空重放重建状态 |
+
+---
+
+## 9. 实施进展
+
+### 2026-11-24 · W1–2 完成(事件通道 + ingest 幂等)
+
+**NextERP 侧(仅配置级改动,验收 A3 ✓)**
+
+- pom 新增 `spring-modulith-events-amqp:1.1.0`(BOM 管理版本);
+- 新增 [EventExternalizationConfig](../backend-modulith/src/main/java/com/nexterp/platform/config/EventExternalizationConfig.java):`com.nexterp.business` 全部事件外化至交换机 `nexterp.events`,路由键=事件全限定类名,JSON 载荷(header `__TypeId__`);业务代码零改动。
+
+**OrgMind 内核(`orgmind/`,Spring Boot 3.2.0 / Java 21 / com.orgmind)**
+
+- AMQP 拓扑:持久队列 `orgmind.events`,绑定 `com.nexterp.business.#`;
+- ingest:幂等入湖(event_log 去重:event_type + 业务键,业务键缺失时退化载荷 SHA-256);
+- projector:派发器 + SD 销售订单投影器(Created/Approved/Rejected/GoodsIssuePosted/BillingPosted → 状态机 + sd.backlog.amount / sd.billed.amount);
+- 查询 API:`/api/state/{entityType}`、`/api/metrics`、`/api/events/recent`;
+- 存储:PG schema `orgmind`(schema.sql 可重复执行);测试用 H2(schema 覆盖为 public)。
+
+**验证状态**
+
+- orgmind:3/3 测试通过(入湖幂等 A4 ✓、SD 状态机与指标);
+- backend-modulith:编译通过(IDE 有一个 nullness 警告,非错误);
+- 修正记录:H2 保留字 `value`/`window` → 列名 `metric_value`/`stat_window`;
+- **待运行时验证**(记入 W3):本地 PG 5434 / RabbitMQ 5674 当前未启动,需起 docker 服务后端到端走一遍单据流(创建订单→审批→发货→开票,核对驾驶舱指标)。
+
+**W3 待办**:起中间件做端到端联调;补齐 CreditCheck/Delivery/Billing Created 投影;最小驾驶舱页面。
+
+### 2026-11-25 · W3 端到端联调完成 ✅
+
+**全链路验证通过**(docker:PG 5434 + Redis 6381 + RabbitMQ 5674;backend-modulith:8082;orgmind:8090):
+
+订单 60000002 完整生命周期(REST 驱动真实业务流):
+
+| 业务动作 | 事件流 | OrgMind 状态/指标 |
+|---------|--------|------------------|
+| 创建订单(10×200) | SalesOrderCreatedEvent | SD.SalesOrder/60000002 → CREATED;backlog +1000 |
+| 提交+审批 | SalesOrderApprovedEvent | → APPROVED (v2) |
+| 交货+拣配+发货过账 | DeliveryCreatedEvent、GoodsIssuePostedEvent | → ISSUED (v3);backlog −1000 |
+| 开票+过账 | BillingPostedEvent | → **POSTED (v4)**;billed +1000 |
+
+最终:`sd.backlog.amount=1000`(含单 1 遗留)、`sd.billed.amount=1000`,事件账本 7 条(单 1 的 4 条 + 单 2 的 7 条中最近 4 条可见),幂等去重按 (eventType + 业务键) 生效(BillingPosted 的去重键自动选中 orderNumber)。
+
+**联调过程中修复的 NextERP 既有问题**(均为 events-amqp 上线后暴露或本就存在):
+
+1. **[监听器事务约束]** 4 个 FI 监听器 `@ApplicationModuleListener` + 默认传播 `@Transactional` 触发 Modulith 校验拒绝启动 → 改 `REQUIRES_NEW`(FiMmGoodsReceipt/FiSdBilling/FiMmInvoice/FiSdGoodsIssue);
+2. **[JWT 缺权限]** `AuthService.buildUserDetails` 只放 userId/username/tenantId,所有 `@PreAuthorize` 恒 403 → 改为 JPQL 直查角色/权限写入令牌声明(实体集合懒加载在该链路返回空,绕开;顺带发现响应体 roles 字段同样为空的原有问题);
+3. **[行项目外键为空]** 订单/交货/开票创建时子表 `*_hdr_id` 违反非空约束——实体采用显式外键设计(insertable=false)+ 服务只设只读关联 → 改两级保存(先表头拿主键,回填子表外键);
+4. **[事件缺业务上下文]** GoodsIssuePosted/BillingPosted 不带订单信息,下游无法投影 → 事件补充 orderId/orderNumber/orderNetValue;
+5. **[环境数据]** admin 密码哈希为 $2b$12(非 Spring BCrypt)→ 重置;sys_tenant/sys_role/sys_permission 及关联为空 → 补默认租户 0、SUPER_ADMIN 角色、15 个 SD 权限。
+
+**orgmind 侧变更**:投影器消费丰富后的事件上下文(GI/Billing 直接用 orderNumber,无需关联反查);测试数据同步更新,3/3 通过。
+
+**遗留**:响应体 `roles: []`(登录响应从实体集合取 roles,同 bug 2 的懒加载问题,不影响鉴权);驾驶舱最小页面(W3 剩余项,下一步)。

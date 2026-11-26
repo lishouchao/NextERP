@@ -98,6 +98,11 @@
             <groupId>org.springframework.modulith</groupId>
             <artifactId>spring-modulith-starter-jpa</artifactId>
         </dependency>
+        <!-- 事件外化到 RabbitMQ(OrgMind 组织智能平台消费) -->
+        <dependency>
+            <groupId>org.springframework.modulith</groupId>
+            <artifactId>spring-modulith-events-amqp</artifactId>
+        </dependency>
         <!-- Spring Modulith Core (compile scope for custom detection strategy) -->
         <dependency>
             <groupId>org.springframework.modulith</groupId>
