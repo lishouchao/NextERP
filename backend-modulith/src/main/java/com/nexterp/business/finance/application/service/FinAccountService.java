@@ -34,6 +34,10 @@ public class FinAccountService {
      * @param account 科目
      * @return 科目ID
      */
+    /**
+     * M0.5 只读退役:仅历史查询保留;写操作在 M1 断写
+     */
+    @Deprecated
     @Transactional(rollbackFor = Exception.class)
     public Long createAccount(FinAccount account) {
         // 检查科目编码是否已存在
@@ -108,6 +112,10 @@ public class FinAccountService {
      * @param account 科目
      * @return 更新后的科目
      */
+    /**
+     * M0.5 只读退役:仅历史查询保留;写操作在 M1 断写
+     */
+    @Deprecated
     @Transactional(rollbackFor = Exception.class)
     public FinAccount updateAccount(Long id, FinAccount account) {
         FinAccount existing = accountRepository.findById(id)
@@ -142,6 +150,10 @@ public class FinAccountService {
      *
      * @param id 科目ID
      */
+    /**
+     * M0.5 只读退役:仅历史查询保留;写操作在 M1 断写
+     */
+    @Deprecated
     @Transactional(rollbackFor = Exception.class)
     public void deleteAccount(Long id) {
         FinAccount account = accountRepository.findById(id)

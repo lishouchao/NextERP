@@ -27,6 +27,7 @@ import java.util.List;
 public class FiJournalEntryService {
 
     private final FiJournalEntryHdrRepository hdrRepository;
+    private final FiOrgMasterValidationFacade orgMasterValidationFacade;
 
     /**
      * 创建凭证
@@ -37,6 +38,11 @@ public class FiJournalEntryService {
         if (fiscalYear == null) {
             fiscalYear = hdr.getPostingDate() != null ? hdr.getPostingDate().getYear() : LocalDate.now().getYear();
             hdr.setFiscalYear(fiscalYear);
+        }
+
+        // 组织主数据校验(M0.5 接入)
+        if (hdr.getCompanyCode() != null && hdr.getTenantId() != null) {
+            orgMasterValidationFacade.validateCompanyCode(hdr.getCompanyCode(), hdr.getTenantId());
         }
 
         // 检查凭证号是否已存在
@@ -75,6 +81,11 @@ public class FiJournalEntryService {
 
         if (!"DRAFT".equals(hdr.getDocStatus())) {
             throw new BusinessException("只有草稿状态的凭证可以过账");
+        }
+
+        // 组织主数据校验(M0.5 接入)
+        if (hdr.getCompanyCode() != null && hdr.getTenantId() != null) {
+            orgMasterValidationFacade.validateCompanyCode(hdr.getCompanyCode(), hdr.getTenantId());
         }
 
         // 检查借贷平衡

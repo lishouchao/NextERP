@@ -45,6 +45,12 @@ class SdBillingServiceTest {
     @Mock
     private SdDeliveryHdrRepository deliveryHdrRepository;
 
+    @Mock
+    private com.nexterp.engine.pricing.application.service.PricingEngineService pricingEngineService;
+
+    @Mock
+    private com.nexterp.engine.pricing.domain.repository.SdPricingSnapshotRepository pricingSnapshotRepository;
+
     @InjectMocks
     private SdBillingService billingService;
 
@@ -93,6 +99,25 @@ class SdBillingServiceTest {
 
         // Mock: count() for billing number generation
         when(billingHdrRepository.count()).thenReturn(0L);
+
+        // Mock: 定价引擎(E1 接入,税率 13%)
+        when(pricingEngineService.determinePricing(any()))
+                .thenReturn(com.nexterp.engine.pricing.dto.PricingResult.builder()
+                        .procedureCode("RVAA01")
+                        .pricingDate(java.time.LocalDate.now())
+                        .currency("CNY")
+                        .netValue(new java.math.BigDecimal("1000"))
+                        .taxAmount(new java.math.BigDecimal("130"))
+                        .grossValue(new java.math.BigDecimal("1130"))
+                        .steps(java.util.List.of(
+                                com.nexterp.engine.pricing.dto.PricingStepResult.builder()
+                                        .stepNo(40).conditionTypeCode("MWST")
+                                        .conditionValue(new java.math.BigDecimal("130"))
+                                        .calcBase(new java.math.BigDecimal("1000"))
+                                        .rate(new java.math.BigDecimal("13"))
+                                        .statistical(false)
+                                        .build()))
+                        .build());
 
         // Mock: save() returns entity with ID
         SdBillingHdr savedHdr = SdBillingHdr.builder()

@@ -39,6 +39,10 @@ public class FinVoucherService {
      * @param voucher 凭证
      * @return 凭证ID
      */
+    /**
+     * M0.5 只读退役:仅历史查询保留;写操作在 M1 断写
+     */
+    @Deprecated
     @Transactional(rollbackFor = Exception.class)
     public Long createVoucher(FinVoucher voucher) {
         // 生成凭证号
@@ -81,6 +85,10 @@ public class FinVoucherService {
      * @param voucher 凭证
      * @return 更新后的凭证
      */
+    /**
+     * M0.5 只读退役:仅历史查询保留;写操作在 M1 断写
+     */
+    @Deprecated
     @Transactional(rollbackFor = Exception.class)
     public FinVoucher updateVoucher(Long id, FinVoucher voucher) {
         FinVoucher existing = voucherRepository.findById(id)
@@ -127,6 +135,10 @@ public class FinVoucherService {
      *
      * @param id 凭证ID
      */
+    /**
+     * M0.5 只读退役:仅历史查询保留;写操作在 M1 断写
+     */
+    @Deprecated
     @Transactional(rollbackFor = Exception.class)
     public void deleteVoucher(Long id) {
         FinVoucher voucher = voucherRepository.findById(id)
@@ -149,6 +161,10 @@ public class FinVoucherService {
      *
      * @param id 凭证ID
      */
+    /**
+     * M0.5 只读退役:仅历史查询保留;写操作在 M1 断写
+     */
+    @Deprecated
     @Transactional(rollbackFor = Exception.class)
     public void submitForApproval(Long id) {
         FinVoucher voucher = voucherRepository.findById(id)
@@ -171,6 +187,10 @@ public class FinVoucherService {
      * @param approved    是否通过
      * @param rejectReason 驳回原因
      */
+    /**
+     * M0.5 只读退役:仅历史查询保留;写操作在 M1 断写
+     */
+    @Deprecated
     @Transactional(rollbackFor = Exception.class)
     public void approveVoucher(Long id, boolean approved, String rejectReason) {
         FinVoucher voucher = voucherRepository.findById(id)
@@ -203,6 +223,10 @@ public class FinVoucherService {
      *
      * @param id 凭证ID
      */
+    /**
+     * M0.5 只读退役:仅历史查询保留;写操作在 M1 断写
+     */
+    @Deprecated
     @Transactional(rollbackFor = Exception.class)
     public void postVoucher(Long id) {
         FinVoucher voucher = voucherRepository.findById(id)
@@ -231,6 +255,10 @@ public class FinVoucherService {
      *
      * @param id 凭证ID
      */
+    /**
+     * M0.5 只读退役:仅历史查询保留;写操作在 M1 断写
+     */
+    @Deprecated
     @Transactional(rollbackFor = Exception.class)
     public void unpostVoucher(Long id) {
         FinVoucher voucher = voucherRepository.findById(id)

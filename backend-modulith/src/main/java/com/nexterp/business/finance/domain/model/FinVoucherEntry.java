@@ -1,6 +1,6 @@
 package com.nexterp.business.finance.domain.model;
 
-import com.nexterp.shared.data.entity.BaseEntity;
+import com.nexterp.shared.data.entity.TenantAwareEntity;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -11,6 +11,7 @@ import java.math.BigDecimal;
 
 /**
  * 财务凭证分录
+ * 中式凭证行 (Fin 轨只读退役,M0.5 补租户基类)
  *
  * @author NextERP
  */
@@ -20,7 +21,7 @@ import java.math.BigDecimal;
 @NoArgsConstructor
 @AllArgsConstructor
 @Table(name = "fin_voucher_entry")
-public class FinVoucherEntry extends BaseEntity {
+public class FinVoucherEntry extends TenantAwareEntity {
 
     /**
      * 主键ID

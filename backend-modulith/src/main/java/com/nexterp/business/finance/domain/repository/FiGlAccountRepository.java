@@ -106,4 +106,14 @@ public interface FiGlAccountRepository extends TenantAwareRepository<FiGlAccount
      */
     @Query("SELECT a FROM FiGlAccount a WHERE a.tenantId = :tenantId AND a.isDeleted = false AND a.isProfitAndLoss = true ORDER BY a.accountCode")
     List<FiGlAccount> findByProfitAndLossTrueAndTenantIdAndIsDeletedFalseOrderByAccountCode(@Param("tenantId") Long tenantId);
+
+    /**
+     * 按迁移来源 FinAccount ID 查询 (M0.5 迁移幂等键)
+     */
+    Optional<FiGlAccount> findBySourceFinAccountIdAndTenantIdAndIsDeletedFalse(Long sourceFinAccountId, Long tenantId);
+
+    /**
+     * 检查迁移来源是否已迁移
+     */
+    boolean existsBySourceFinAccountIdAndTenantIdAndIsDeletedFalse(Long sourceFinAccountId, Long tenantId);
 }

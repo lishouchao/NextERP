@@ -40,6 +40,8 @@ public class SdSalesOrderService {
     private final SdSalesOrderHdrRepository orderHdrRepository;
     private final SdSalesOrderItmRepository orderItmRepository;
     private final ApplicationEventPublisher eventPublisher;
+    private final com.nexterp.engine.pricing.application.service.PricingEngineService pricingEngineService;
+    private final com.nexterp.engine.pricing.domain.repository.SdPricingSnapshotRepository pricingSnapshotRepository;
 
     @Lazy
     private final SdCreditService creditService;
@@ -108,8 +110,12 @@ public class SdSalesOrderService {
             }
         }
 
-        // 计算金额
-        BigDecimal taxAmount = totalNetValue.multiply(new BigDecimal("0.13")); // 默认13%税率
+        // 定价:E1 起走定价引擎(订单级定价,税率由 MWST 条件记录驱动)
+        com.nexterp.engine.pricing.dto.PricingResult pricing = runPricing(
+                hdr.getTenantId(), hdr.getSoldToParty(),
+                firstMaterialId(items), totalNetValue, hdr.getSalesOrgId(),
+                request.getDistributionChannel());
+        BigDecimal taxAmount = pricing.getTaxAmount();
         BigDecimal grossValue = totalNetValue.add(taxAmount);
         hdr.setNetValue(totalNetValue);
         hdr.setTaxAmount(taxAmount);
@@ -125,6 +131,7 @@ public class SdSalesOrderService {
             saved.getItems().add(itm);
         }
         orderHdrRepository.save(saved);
+        savePricingSnapshots("ORDER", saved.getId(), pricing, saved.getTenantId());
         log.info("创建销售订单成功: orderNumber={}, netValue={}", orderNumber, totalNetValue);
 
         // 发布订单创建事件
@@ -136,6 +143,10 @@ public class SdSalesOrderService {
                 saved.getSoldToParty(),
                 saved.getNetValue()
         ));
+
+        // 发布定价事件(E1:OrgMind 毛利率投影)
+        eventPublisher.publishEvent(buildPricingDeterminedEvent(
+                "ORDER", saved.getId(), saved.getOrderNumber(), pricing, saved.getTenantId()));
 
         return saved.getId();
     }
@@ -200,14 +211,19 @@ public class SdSalesOrderService {
             }
         }
 
-        // 重新计算金额
-        BigDecimal taxAmount = totalNetValue.multiply(new BigDecimal("0.13"));
+        // 定价:E1 起走定价引擎(更新重定价,税率由 MWST 条件记录驱动)
+        com.nexterp.engine.pricing.dto.PricingResult pricing = runPricing(
+                hdr.getTenantId(), hdr.getSoldToParty(),
+                firstMaterialId(hdr.getItems()), totalNetValue, hdr.getSalesOrgId(),
+                null);
+        BigDecimal taxAmount = pricing.getTaxAmount();
         BigDecimal grossValue = totalNetValue.add(taxAmount);
         hdr.setNetValue(totalNetValue);
         hdr.setTaxAmount(taxAmount);
         hdr.setGrossValue(grossValue);
 
         orderHdrRepository.save(hdr);
+        savePricingSnapshots("ORDER", hdr.getId(), pricing, hdr.getTenantId());
         log.info("更新销售订单成功: id={}", id);
     }
 
@@ -466,5 +482,73 @@ public class SdSalesOrderService {
                 .remark(hdr.getRemark())
                 .items(itemDTOs)
                 .build();
+    }
+
+    /**
+     * 调用定价引擎执行订单级定价
+     */
+    private com.nexterp.engine.pricing.dto.PricingResult runPricing(Long tenantId,
+                                                                    Long customerId, Long materialId,
+                                                                    BigDecimal netValueHint, Long salesOrgId,
+                                                                    String distributionChannel) {
+        com.nexterp.engine.pricing.dto.PricingRequest pricingRequest =
+                com.nexterp.engine.pricing.dto.PricingRequest.builder()
+                        .tenantId(tenantId)
+                        .customerId(customerId)
+                        .materialId(materialId)
+                        .qty(BigDecimal.ONE)
+                        .salesOrgId(salesOrgId)
+                        .distributionChannel(distributionChannel)
+                        .pricingDate(java.time.LocalDate.now())
+                        .build();
+        return pricingEngineService.determinePricing(pricingRequest);
+    }
+
+    /**
+     * 落定价快照 (KONV 式,可复算)
+     */
+    private void savePricingSnapshots(String hdrType, Long hdrId,
+                                      com.nexterp.engine.pricing.dto.PricingResult pricing,
+                                      Long tenantId) {
+        for (com.nexterp.engine.pricing.dto.PricingStepResult step : pricing.getSteps()) {
+            pricingSnapshotRepository.save(com.nexterp.engine.pricing.domain.model.SdPricingSnapshot.builder()
+                    .hdrType(hdrType)
+                    .hdrId(hdrId)
+                    .procedureCode(pricing.getProcedureCode())
+                    .stepNo(step.getStepNo())
+                    .conditionTypeCode(step.getConditionTypeCode())
+                    .conditionValue(step.getConditionValue())
+                    .calcBase(step.getCalcBase())
+                    .rate(step.getRate())
+                    .currency(pricing.getCurrency())
+                    .isStatistical(Boolean.TRUE.equals(step.getStatistical()))
+                    .sourceConditionRecordId(step.getSourceConditionRecordId())
+                    .pricingDate(pricing.getPricingDate())
+                    .tenantId(tenantId)
+                    .build());
+        }
+    }
+
+    /**
+     * 构建定价事件 (OrgMind 毛利率投影输入)
+     */
+    private com.nexterp.business.sales.event.PricingDeterminedEvent buildPricingDeterminedEvent(
+            String docType, Long docId, String docNumber,
+            com.nexterp.engine.pricing.dto.PricingResult pricing, Long tenantId) {
+        List<com.nexterp.business.sales.event.PricingDeterminedEvent.PricingConditionLine> lines =
+                pricing.getSteps().stream()
+                        .map(s -> new com.nexterp.business.sales.event.PricingDeterminedEvent.PricingConditionLine(
+                                s.getStepNo(), s.getConditionTypeCode(), s.getConditionValue(),
+                                s.getCalcBase(), Boolean.TRUE.equals(s.getStatistical()),
+                                s.getSourceConditionRecordId()))
+                        .collect(Collectors.toList());
+        return new com.nexterp.business.sales.event.PricingDeterminedEvent(
+                docType, docId, docNumber, pricing.getProcedureCode(), pricing.getPricingDate(),
+                pricing.getCurrency(), pricing.getNetValue(), pricing.getTaxAmount(),
+                pricing.getGrossValue(), tenantId, lines);
+    }
+
+    private Long firstMaterialId(List<SdSalesOrderItm> items) {
+        return items.isEmpty() ? null : items.get(0).getMaterialId();
     }
 }

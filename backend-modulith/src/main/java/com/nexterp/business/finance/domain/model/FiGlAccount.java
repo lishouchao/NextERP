@@ -247,6 +247,19 @@ public class FiGlAccount extends TimeValidEntity {
     private String remark;
 
     /**
+     * 辅助核算类型 (JSON: customer/supplier/dept/employee/project 组合)
+     * 迁移自 FinAccount.auxiliary_type
+     */
+    @Column(name = "auxiliary_type", columnDefinition = "TEXT")
+    private String auxiliaryType;
+
+    /**
+     * 迁移来源 FinAccount ID (迁移幂等键,原生科目为空)
+     */
+    @Column(name = "source_fin_account_id")
+    private Long sourceFinAccountId;
+
+    /**
      * 子科目列表 (不持久化)
      */
     @Transient

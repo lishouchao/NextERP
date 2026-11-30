@@ -42,6 +42,8 @@ public class SdBillingService {
     private final SdDeliveryHdrRepository deliveryHdrRepository;
     private final SdSalesOrderHdrRepository orderHdrRepository;
     private final ApplicationEventPublisher eventPublisher;
+    private final com.nexterp.engine.pricing.application.service.PricingEngineService pricingEngineService;
+    private final com.nexterp.engine.pricing.domain.repository.SdPricingSnapshotRepository pricingSnapshotRepository;
 
     /**
      * 创建开票凭证
@@ -99,15 +101,21 @@ public class SdBillingService {
 
         // 构建开票项(先暂存,表头落库拿到主键后回填外键)
         BigDecimal totalNetValue = BigDecimal.ZERO;
-        BigDecimal totalTaxAmount = BigDecimal.ZERO;
         List<SdBillingItm> items = new ArrayList<>();
+
+        // 定价:E1 起走定价引擎(开票级定价,税率由 MWST 条件记录驱动)
+        com.nexterp.engine.pricing.dto.PricingResult pricing =
+                runBillingPricing(request.getTenantId(), soldToParty, firstBillingMaterialId(request),
+                        salesOrgId, distributionChannel);
+        BigDecimal itemTaxRate = extractTaxRate(pricing);
 
         if (request.getItems() != null) {
             for (CreateBillingRequest.CreateBillingItemRequest itemReq : request.getItems()) {
                 BigDecimal netValue = itemReq.getNetPrice() != null && itemReq.getBilledQty() != null
                         ? itemReq.getNetPrice().multiply(itemReq.getBilledQty())
                         : BigDecimal.ZERO;
-                BigDecimal taxAmount = netValue.multiply(new BigDecimal("0.13"));
+                BigDecimal taxAmount = netValue.multiply(itemTaxRate)
+                        .divide(new java.math.BigDecimal("100"), 2, java.math.RoundingMode.HALF_UP);
                 BigDecimal grossValue = netValue.add(taxAmount);
 
                 SdBillingItm itm = SdBillingItm.builder()
@@ -127,11 +135,14 @@ public class SdBillingService {
                         .build();
                 items.add(itm);
                 totalNetValue = totalNetValue.add(netValue);
-                totalTaxAmount = totalTaxAmount.add(taxAmount);
             }
         }
 
         // 计算汇总金额
+        BigDecimal totalTaxAmount = items.stream()
+                .map(SdBillingItm::getTaxAmount)
+                .filter(java.util.Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal totalGrossValue = totalNetValue.add(totalTaxAmount);
         hdr.setNetValue(totalNetValue);
         hdr.setTaxAmount(totalTaxAmount);
@@ -144,7 +155,12 @@ public class SdBillingService {
             saved.getItems().add(itm);
         }
         billingHdrRepository.save(saved);
+        savePricingSnapshots("BILLING", saved.getId(), pricing, saved.getTenantId());
         log.info("创建开票凭证成功: billingNumber={}", billingNumber);
+
+        // 发布定价事件(E1:OrgMind 毛利率投影)
+        eventPublisher.publishEvent(buildPricingDeterminedEvent(
+                "BILLING", saved.getId(), saved.getBillingNumber(), pricing, saved.getTenantId()));
 
         return saved.getId();
     }
@@ -173,14 +189,20 @@ public class SdBillingService {
         hdr.getItems().clear();
 
         BigDecimal totalNetValue = BigDecimal.ZERO;
-        BigDecimal totalTaxAmount = BigDecimal.ZERO;
+
+        // 定价:E1 起走定价引擎(更新重定价,税率由 MWST 条件记录驱动)
+        com.nexterp.engine.pricing.dto.PricingResult pricing =
+                runBillingPricing(hdr.getTenantId(), hdr.getSoldToParty(), null,
+                        hdr.getSalesOrgId(), hdr.getDistributionChannel());
+        BigDecimal itemTaxRate = extractTaxRate(pricing);
 
         if (request.getItems() != null) {
             for (CreateBillingRequest.CreateBillingItemRequest itemReq : request.getItems()) {
                 BigDecimal netValue = itemReq.getNetPrice() != null && itemReq.getBilledQty() != null
                         ? itemReq.getNetPrice().multiply(itemReq.getBilledQty())
                         : BigDecimal.ZERO;
-                BigDecimal taxAmount = netValue.multiply(new BigDecimal("0.13"));
+                BigDecimal taxAmount = netValue.multiply(itemTaxRate)
+                        .divide(new java.math.BigDecimal("100"), 2, java.math.RoundingMode.HALF_UP);
                 BigDecimal grossValue = netValue.add(taxAmount);
 
                 SdBillingItm itm = SdBillingItm.builder()
@@ -201,16 +223,20 @@ public class SdBillingService {
                         .build();
                 hdr.getItems().add(itm);
                 totalNetValue = totalNetValue.add(netValue);
-                totalTaxAmount = totalTaxAmount.add(taxAmount);
             }
         }
 
+        BigDecimal totalTaxAmount = hdr.getItems().stream()
+                .map(SdBillingItm::getTaxAmount)
+                .filter(java.util.Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal totalGrossValue = totalNetValue.add(totalTaxAmount);
         hdr.setNetValue(totalNetValue);
         hdr.setTaxAmount(totalTaxAmount);
         hdr.setGrossValue(totalGrossValue);
 
         billingHdrRepository.save(hdr);
+        savePricingSnapshots("BILLING", hdr.getId(), pricing, hdr.getTenantId());
         log.info("更新开票凭证成功: id={}", id);
     }
 
@@ -372,10 +398,18 @@ public class SdBillingService {
         BigDecimal totalNetValue = BigDecimal.ZERO;
         BigDecimal totalTaxAmount = BigDecimal.ZERO;
 
+        // 定价:E1 起走定价引擎(预览定价,税率由 MWST 条件记录驱动)
+        com.nexterp.engine.pricing.dto.PricingResult pricing =
+                runBillingPricing(delivery.getTenantId(), delivery.getSoldToParty(),
+                        firstDeliveryMaterialId(delivery),
+                        delivery.getSalesOrgId(), delivery.getDistributionChannel());
+        BigDecimal itemTaxRate = extractTaxRate(pricing);
+
         for (SdDeliveryItm deliveryItm : delivery.getItems()) {
             // 简化: 使用交货数量作为开票数量, 实际应根据交货数量和已开票数量的差额
             BigDecimal netValue = deliveryItm.getDeliveryQty();
-            BigDecimal taxAmount = netValue.multiply(new BigDecimal("0.13"));
+            BigDecimal taxAmount = netValue.multiply(itemTaxRate)
+                    .divide(new java.math.BigDecimal("100"), 2, java.math.RoundingMode.HALF_UP);
             BigDecimal grossValue = netValue.add(taxAmount);
             totalNetValue = totalNetValue.add(netValue);
             totalTaxAmount = totalTaxAmount.add(taxAmount);
@@ -474,5 +508,93 @@ public class SdBillingService {
                 .remark(hdr.getRemark())
                 .items(itemDTOs)
                 .build();
+    }
+
+    /**
+     * 调用定价引擎执行开票级定价
+     */
+    private com.nexterp.engine.pricing.dto.PricingResult runBillingPricing(Long tenantId, Long soldToParty,
+                                                                           Long materialId, Long salesOrgId,
+                                                                           String distributionChannel) {
+        com.nexterp.engine.pricing.dto.PricingRequest pricingRequest =
+                com.nexterp.engine.pricing.dto.PricingRequest.builder()
+                        .tenantId(tenantId)
+                        .customerId(soldToParty)
+                        .materialId(materialId)
+                        .qty(BigDecimal.ONE)
+                        .salesOrgId(salesOrgId)
+                        .distributionChannel(distributionChannel)
+                        .pricingDate(LocalDate.now())
+                        .build();
+        return pricingEngineService.determinePricing(pricingRequest);
+    }
+
+    /**
+     * 提取税率 (MWST 百分比),供行级税额计算
+     */
+    private BigDecimal extractTaxRate(com.nexterp.engine.pricing.dto.PricingResult pricing) {
+        return pricing.getSteps().stream()
+                .filter(s -> "MWST".equals(s.getConditionTypeCode()))
+                .map(s -> s.getRate() != null ? s.getRate() : BigDecimal.ZERO)
+                .findFirst()
+                .orElse(BigDecimal.ZERO);
+    }
+
+    /**
+     * 落定价快照 (KONV 式,可复算)
+     */
+    private void savePricingSnapshots(String hdrType, Long hdrId,
+                                      com.nexterp.engine.pricing.dto.PricingResult pricing,
+                                      Long tenantId) {
+        for (com.nexterp.engine.pricing.dto.PricingStepResult step : pricing.getSteps()) {
+            pricingSnapshotRepository.save(com.nexterp.engine.pricing.domain.model.SdPricingSnapshot.builder()
+                    .hdrType(hdrType)
+                    .hdrId(hdrId)
+                    .procedureCode(pricing.getProcedureCode())
+                    .stepNo(step.getStepNo())
+                    .conditionTypeCode(step.getConditionTypeCode())
+                    .conditionValue(step.getConditionValue())
+                    .calcBase(step.getCalcBase())
+                    .rate(step.getRate())
+                    .currency(pricing.getCurrency())
+                    .isStatistical(Boolean.TRUE.equals(step.getStatistical()))
+                    .sourceConditionRecordId(step.getSourceConditionRecordId())
+                    .pricingDate(pricing.getPricingDate())
+                    .tenantId(tenantId)
+                    .build());
+        }
+    }
+
+    /**
+     * 构建定价事件 (OrgMind 毛利率投影输入)
+     */
+    private com.nexterp.business.sales.event.PricingDeterminedEvent buildPricingDeterminedEvent(
+            String docType, Long docId, String docNumber,
+            com.nexterp.engine.pricing.dto.PricingResult pricing, Long tenantId) {
+        java.util.List<com.nexterp.business.sales.event.PricingDeterminedEvent.PricingConditionLine> lines =
+                pricing.getSteps().stream()
+                        .map(s -> new com.nexterp.business.sales.event.PricingDeterminedEvent.PricingConditionLine(
+                                s.getStepNo(), s.getConditionTypeCode(), s.getConditionValue(),
+                                s.getCalcBase(), Boolean.TRUE.equals(s.getStatistical()),
+                                s.getSourceConditionRecordId()))
+                        .collect(java.util.stream.Collectors.toList());
+        return new com.nexterp.business.sales.event.PricingDeterminedEvent(
+                docType, docId, docNumber, pricing.getProcedureCode(), pricing.getPricingDate(),
+                pricing.getCurrency(), pricing.getNetValue(), pricing.getTaxAmount(),
+                pricing.getGrossValue(), tenantId, lines);
+    }
+
+    private Long firstBillingMaterialId(CreateBillingRequest request) {
+        if (request.getItems() == null || request.getItems().isEmpty()) {
+            return null;
+        }
+        return request.getItems().get(0).getMaterialId();
+    }
+
+    private Long firstDeliveryMaterialId(SdDeliveryHdr delivery) {
+        if (delivery.getItems() == null || delivery.getItems().isEmpty()) {
+            return null;
+        }
+        return delivery.getItems().get(0).getMaterialId();
     }
 }

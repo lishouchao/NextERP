@@ -1,7 +1,7 @@
 package com.nexterp.business.sales.application.service;
 
-import com.nexterp.business.sales.domain.model.SdCondition;
-import com.nexterp.business.sales.domain.repository.SdConditionRepository;
+import com.nexterp.engine.pricing.domain.model.SdCondition;
+import com.nexterp.engine.pricing.domain.repository.SdConditionRepository;
 import com.nexterp.business.sales.dto.ConditionDTO;
 import com.nexterp.business.sales.dto.CreateConditionRequest;
 import com.nexterp.shared.core.exception.BusinessException;
@@ -15,7 +15,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
@@ -33,6 +32,7 @@ import java.util.stream.Collectors;
 public class SdConditionService {
 
     private final SdConditionRepository conditionRepository;
+    private final com.nexterp.engine.pricing.application.service.PricingEngineService pricingEngineService;
 
     /**
      * 创建定价条件记录
@@ -164,101 +164,54 @@ public class SdConditionService {
     }
 
     /**
-     * 查找有效价格
-     * 根据条件类型、客户、物料和有效日期查找适用的条件记录
-     *
-     * @param tenantId      租户ID
-     * @param conditionType 条件类型
-     * @param customerId    客户ID
-     * @param materialId    物料ID
-     * @param validDate     有效日期
-     * @return 价格金额
-     */
-    public BigDecimal findPrice(Long tenantId, String conditionType, Long customerId,
-                                Long materialId, LocalDate validDate) {
-        List<SdCondition> conditions = conditionRepository.findValidConditions(
-                conditionType, customerId, materialId,
-                validDate != null ? validDate : LocalDate.now(),
-                tenantId);
-
-        if (conditions.isEmpty()) {
-            return null;
-        }
-
-        // 取最精确匹配的第一条记录
-        SdCondition bestMatch = conditions.get(0);
-
-        // 根据计算类型返回价格
-        switch (bestMatch.getCalculationType()) {
-            case "B": // 固定金额
-                return bestMatch.getAmount();
-            case "A": // 百分比
-                // 百分比类型需要基准价格, 此处直接返回比率
-                return bestMatch.getRate();
-            case "C": // 数量
-                return bestMatch.getAmount();
-            default:
-                return bestMatch.getAmount();
-        }
-    }
-
-    /**
-     * 预拟定价 (模拟定价过程)
+     * 预拟定价 (模拟定价过程) —— E1 起委托定价引擎,与下单定价同源
      *
      * @param tenantId     租户ID
      * @param customerId   客户ID
      * @param materialId   物料ID
      * @param qty          数量
      * @param pricingDate  定价日期
-     * @return 定价模拟结果
+     * @return 定价模拟结果 (旧键兼容 + steps 明细)
      */
     public Map<String, Object> previewPricing(Long tenantId, Long customerId, Long materialId,
                                               BigDecimal qty, LocalDate pricingDate) {
-        LocalDate pricingDateUsed = pricingDate != null ? pricingDate : LocalDate.now();
+        com.nexterp.engine.pricing.dto.PricingRequest request = com.nexterp.engine.pricing.dto.PricingRequest.builder()
+                .tenantId(tenantId)
+                .customerId(customerId)
+                .materialId(materialId)
+                .qty(qty)
+                .pricingDate(pricingDate)
+                .build();
+
+        com.nexterp.engine.pricing.dto.PricingResult pricing =
+                pricingEngineService.determinePricing(request);
+
         Map<String, Object> result = new HashMap<>();
         result.put("tenantId", tenantId);
         result.put("customerId", customerId);
         result.put("materialId", materialId);
         result.put("qty", qty);
-        result.put("pricingDate", pricingDateUsed);
+        result.put("pricingDate", pricing.getPricingDate());
+        result.put("procedureCode", pricing.getProcedureCode());
+        result.put("basePrice", pricing.getBasePrice());
+        result.put("netValue", pricing.getNetValue());
+        result.put("taxAmount", pricing.getTaxAmount());
+        result.put("grossValue", pricing.getGrossValue());
 
-        // 查找基础价格 PR00
-        BigDecimal basePrice = findPrice(tenantId, "PR00", customerId, materialId, pricingDateUsed);
-        if (basePrice == null) {
-            basePrice = BigDecimal.ZERO;
+        // 旧键兼容:从步骤明细提取折扣与运费
+        Map<String, com.nexterp.engine.pricing.dto.PricingStepResult> byType = new HashMap<>();
+        if (pricing.getSteps() != null) {
+            pricing.getSteps().forEach(s -> byType.putIfAbsent(s.getConditionTypeCode(), s));
         }
-        result.put("basePrice", basePrice);
+        com.nexterp.engine.pricing.dto.PricingStepResult discount = byType.get("K004");
+        com.nexterp.engine.pricing.dto.PricingStepResult freight = byType.get("KF00");
 
-        // 计算净值
-        BigDecimal netValue = basePrice.multiply(qty != null ? qty : BigDecimal.ONE);
-        result.put("netValue", netValue);
+        result.put("discountRate", discount != null ? discount.getRate() : null);
+        result.put("discountAmount", discount != null ? discount.getConditionValue() : BigDecimal.ZERO);
+        result.put("freightAmount", freight != null ? freight.getConditionValue() : BigDecimal.ZERO);
 
-        // 查找折扣 K004 (客户折扣)
-        BigDecimal discountRate = findPrice(tenantId, "K004", customerId, materialId, pricingDateUsed);
-        BigDecimal discountAmount = BigDecimal.ZERO;
-        if (discountRate != null) {
-            discountAmount = netValue.multiply(discountRate).divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP);
-        }
-        result.put("discountRate", discountRate);
-        result.put("discountAmount", discountAmount);
-
-        // 查找运费 KF00
-        BigDecimal freightRate = findPrice(tenantId, "KF00", customerId, materialId, pricingDateUsed);
-        BigDecimal freightAmount = BigDecimal.ZERO;
-        if (freightRate != null) {
-            freightAmount = freightRate.multiply(qty != null ? qty : BigDecimal.ONE);
-        }
-        result.put("freightAmount", freightAmount);
-
-        // 计算税额 (13%)
-        BigDecimal taxableAmount = netValue.subtract(discountAmount).add(freightAmount);
-        BigDecimal taxAmount = taxableAmount.multiply(new BigDecimal("0.13")).setScale(2, RoundingMode.HALF_UP);
-        result.put("taxAmount", taxAmount);
-
-        // 计算含税金额
-        BigDecimal grossValue = taxableAmount.add(taxAmount);
-        result.put("grossValue", grossValue);
-
+        // 快照明细
+        result.put("steps", pricing.getSteps());
         return result;
     }
 

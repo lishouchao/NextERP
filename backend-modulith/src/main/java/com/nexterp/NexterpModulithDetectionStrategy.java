@@ -22,8 +22,10 @@ public class NexterpModulithDetectionStrategy implements ApplicationModuleDetect
                     return Stream.of(parent);
                 }
 
-                // 对于 business 和 platform 包，返回它们的子包作为模块
-                if (parentName.endsWith(".business") || parentName.endsWith(".platform")) {
+                // 对于 business、platform 和 engine 包，返回它们的子包作为模块
+                // (engine 为配置驱动引擎层: pricing 等,各引擎为独立模块)
+                if (parentName.endsWith(".business") || parentName.endsWith(".platform")
+                        || parentName.endsWith(".engine")) {
                     return parent.getDirectSubPackages().stream();
                 }
 

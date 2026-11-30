@@ -50,8 +50,37 @@ class SdSalesOrderServiceTest {
     @Mock
     private SdCreditService creditService;
 
+    @Mock
+    private com.nexterp.engine.pricing.application.service.PricingEngineService pricingEngineService;
+
+    @Mock
+    private com.nexterp.engine.pricing.domain.repository.SdPricingSnapshotRepository pricingSnapshotRepository;
+
     @InjectMocks
     private SdSalesOrderService salesOrderService;
+
+    /**
+     * 默认定价结果:净价 1000、税 13%(引擎种子 MWST 语义),各用例可 override
+     */
+    static com.nexterp.engine.pricing.dto.PricingResult defaultPricingResult() {
+        return com.nexterp.engine.pricing.dto.PricingResult.builder()
+                .procedureCode("RVAA01")
+                .pricingDate(java.time.LocalDate.now())
+                .currency("CNY")
+                .basePrice(new java.math.BigDecimal("1000"))
+                .netValue(new java.math.BigDecimal("1000"))
+                .taxAmount(new java.math.BigDecimal("130"))
+                .grossValue(new java.math.BigDecimal("1130"))
+                .steps(java.util.List.of(
+                        com.nexterp.engine.pricing.dto.PricingStepResult.builder()
+                                .stepNo(40).conditionTypeCode("MWST")
+                                .conditionValue(new java.math.BigDecimal("130"))
+                                .calcBase(new java.math.BigDecimal("1000"))
+                                .rate(new java.math.BigDecimal("13"))
+                                .statistical(false)
+                                .build()))
+                .build();
+    }
 
     @Test
     @DisplayName("创建销售订单 - 成功")
@@ -89,6 +118,9 @@ class SdSalesOrderServiceTest {
 
         // Mock: count() for order number generation
         when(orderHdrRepository.count()).thenReturn(0L);
+
+        // Mock: 定价引擎(E1 接入)
+        when(pricingEngineService.determinePricing(any())).thenReturn(defaultPricingResult());
 
         // Mock: save() returns the entity with ID set
         SdSalesOrderHdr savedHdr = SdSalesOrderHdr.builder()
