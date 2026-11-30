@@ -40,6 +40,9 @@ public class ProProductionOrderService {
     private final ProProductionOrderRepository productionOrderRepository;
     private final ProProductionOrderDetailRepository productionOrderDetailRepository;
     private final ApplicationEventPublisher eventPublisher;
+    private final BomExplosionService bomExplosionService;
+    private final com.nexterp.engine.mrp.domain.repository.MrpReservationRepository mrpReservationRepository;
+    private final com.nexterp.engine.mrp.domain.repository.MrpDemandRecordRepository mrpDemandRecordRepository;
 
     /**
      * 创建生产订单
@@ -87,6 +90,12 @@ public class ProProductionOrderService {
                 .build();
 
         ProProductionOrder saved = productionOrderRepository.save(order);
+
+        // E2:bomId 非空时自动展开 BOM 生成明细 + 写预留(对标 SAP RESB)
+        if (saved.getBomId() != null) {
+            expandBomForOrder(saved);
+        }
+
         log.info("创建生产订单成功: id={}, orderNo={}", saved.getId(), saved.getOrderNo());
 
         // 发布生产订单创建事件
@@ -100,6 +109,64 @@ public class ProProductionOrderService {
         ));
 
         return saved.getId();
+    }
+
+    /**
+     * E2:BOM 展开 → 订单明细(detailType=1)+ MRP 预留 + 订单级相关需求
+     */
+    private void expandBomForOrder(ProProductionOrder order) {
+        java.util.List<com.nexterp.business.production.dto.BomNode> nodes;
+        try {
+            nodes = bomExplosionService.explode(order.getProductId(), order.getPlannedQty(),
+                    java.time.LocalDate.now(), order.getTenantId(), order.getBomId());
+        } catch (BusinessException e) {
+            log.warn("生产订单 BOM 展开失败(明细留空): orderId={}, 原因: {}", order.getId(), e.getMessage());
+            return;
+        }
+
+        int lineNo = 10;
+        for (com.nexterp.business.production.dto.BomNode node : nodes) {
+            ProProductionOrderDetail detail = ProProductionOrderDetail.builder()
+                    .lineNo(lineNo)
+                    .detailType(1)
+                    .materialId(node.getMaterialId())
+                    .materialCode(node.getMaterialCode())
+                    .requiredQty(node.getCumulativeQty())
+                    .issuedQty(BigDecimal.ZERO)
+                    .receivedQty(BigDecimal.ZERO)
+                    .productionOrderId(order.getId())
+                    .build();
+            productionOrderDetailRepository.save(detail);
+
+            // 写预留(RESB 对标):展开组件占用库存
+            mrpReservationRepository.save(com.nexterp.engine.mrp.domain.model.MrpReservation.builder()
+                    .materialId(node.getMaterialId())
+                    .materialCode(node.getMaterialCode())
+                    .quantity(node.getCumulativeQty())
+                    .withdrawnQty(BigDecimal.ZERO)
+                    .reservationDate(java.time.LocalDate.now())
+                    .refType("PP_ORDER")
+                    .refId(order.getId())
+                    .refItemId(detail.getId())
+                    .status("OPEN")
+                    .tenantId(order.getTenantId())
+                    .build());
+            lineNo += 10;
+        }
+        log.info("生产订单 BOM 展开完成: orderId={}, 组件 {} 项(明细+预留)", order.getId(), nodes.size());
+
+        // 订单级相关需求(PP_ORDER)落 MRP 需求记录
+        mrpDemandRecordRepository.save(com.nexterp.engine.mrp.domain.model.MrpDemandRecord.builder()
+                .materialId(order.getProductId())
+                .materialCode(order.getProductCode())
+                .demandType("PP_ORDER")
+                .quantity(order.getPlannedQty())
+                .requiredDate(order.getPlanEndDate() != null ? order.getPlanEndDate() : java.time.LocalDate.now())
+                .refType("PP_ORDER")
+                .refId(order.getId())
+                .status("OPEN")
+                .tenantId(order.getTenantId())
+                .build());
     }
 
     /**

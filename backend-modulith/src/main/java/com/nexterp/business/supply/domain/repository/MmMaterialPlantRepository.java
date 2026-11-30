@@ -15,4 +15,5 @@ public interface MmMaterialPlantRepository extends TenantAwareRepository<MmMater
     List<MmMaterialPlant> findByMaterialIdAndIsDeletedFalse(Long materialId);
     List<MmMaterialPlant> findByPlantIdAndIsDeletedFalse(Long plantId);
     boolean existsByMaterialIdAndPlantIdAndIsDeletedFalse(Long materialId, Long plantId);
+    List<MmMaterialPlant> findByTenantIdAndIsDeletedFalse(Long tenantId);
 }

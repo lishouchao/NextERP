@@ -9,4 +9,9 @@ import java.util.List;
 @Repository
 public interface MmPurchaseReqItmRepository extends JpaRepository<MmPurchaseReqItm, Long> {
     List<MmPurchaseReqItm> findByReqHdrIdOrderByPrItemAsc(Long reqHdrId);
+
+    /**
+     * 按物料+工厂查询行 (MRP 在途计算)
+     */
+    List<MmPurchaseReqItm> findByMaterialIdAndPlantIdAndTenantId(Long materialId, Long plantId, Long tenantId);
 }
