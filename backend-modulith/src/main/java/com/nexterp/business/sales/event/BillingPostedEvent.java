@@ -41,6 +41,11 @@ public record BillingPostedEvent(
         /**
          * 关联销售订单号
          */
-        String orderNumber
+        String orderNumber,
+
+        /**
+         * 售达方客户ID (E3:FI 自动记账 AR 未清项伙伴维度)
+         */
+        Long customerId
 ) {
 }

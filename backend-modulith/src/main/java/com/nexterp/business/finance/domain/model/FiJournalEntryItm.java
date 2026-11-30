@@ -267,6 +267,13 @@ public class FiJournalEntryItm {
     private String itemText;
 
     /**
+     * 分类账 (平行账维度,对标 RLDNR;0L 主账,不入复合主键)
+     */
+    @Column(name = "ledger_id", length = 2)
+    @Builder.Default
+    private String ledgerId = "0L";
+
+    /**
      * 分配号
      */
     @Column(name = "assignment", length = 18)

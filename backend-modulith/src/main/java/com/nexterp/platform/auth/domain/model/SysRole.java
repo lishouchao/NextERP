@@ -19,7 +19,7 @@ import java.util.Set;
  */
 @Entity
 @Table(name = "sys_role", indexes = {
-    @Index(name = "idx_tenant_id", columnList = "tenantId"),
+    @Index(name = "idx_sysrole_tenant_id", columnList = "tenantId"),
     @Index(name = "idx_role_code", columnList = "roleCode")
 })
 @Data

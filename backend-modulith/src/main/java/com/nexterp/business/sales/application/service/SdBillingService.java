@@ -313,7 +313,8 @@ public class SdBillingService {
                 hdr.getNetValue(),
                 hdr.getTaxAmount(),
                 hdr.getOrderId(),
-                order != null ? order.getOrderNumber() : null
+                order != null ? order.getOrderNumber() : null,
+                hdr.getSoldToParty()
         ));
     }
 

@@ -22,7 +22,7 @@ import java.util.Set;
 @Entity
 @Table(name = "sys_user", indexes = {
     @Index(name = "idx_username", columnList = "username"),
-    @Index(name = "idx_tenant_id", columnList = "tenantId"),
+    @Index(name = "idx_sysuser_tenant_id", columnList = "tenantId"),
     @Index(name = "idx_email", columnList = "email")
 })
 @Data

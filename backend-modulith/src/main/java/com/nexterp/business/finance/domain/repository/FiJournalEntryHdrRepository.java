@@ -9,6 +9,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDate;
+import java.util.Optional;
 import java.util.List;
 import java.util.Optional;
 
@@ -68,4 +69,10 @@ public interface FiJournalEntryHdrRepository extends JpaRepository<FiJournalEntr
     @Query("SELECT MAX(h.documentNumber) FROM FiJournalEntryHdr h " +
            "WHERE h.fiscalYear = :fiscalYear AND h.tenantId = :tenantId AND h.isDeleted = false")
     String findMaxDocumentNumber(@Param("fiscalYear") Integer fiscalYear, @Param("tenantId") Long tenantId);
+
+    /**
+     * 幂等查重:自动记账按来源单据定位既有凭证
+     */
+    Optional<FiJournalEntryHdr> findFirstByTenantIdAndSourceTypeAndSourceDocumentAndIsDeletedFalse(
+            Long tenantId, String sourceType, String sourceDocument);
 }

@@ -27,6 +27,7 @@ import java.util.List;
 public class CoInternalOrderController {
 
     private final CoInternalOrderService internalOrderService;
+    private final com.nexterp.business.controlling.application.service.CoSettlementService settlementService;
 
     /**
      * 创建内部订单
@@ -180,5 +181,16 @@ public class CoInternalOrderController {
             @RequestParam Long tenantId) {
         List<CoSettlementRule> rules = internalOrderService.getSettlementRules(id, tenantId);
         return Result.success(rules);
+    }
+
+    /**
+     * 执行结算 (E3:按结算规则展开,COEP 双行+接收方)
+     */
+    @PostMapping("/{id}/settle")
+    @PreAuthorize("hasAuthority('controlling:order:settle')")
+    public Result<com.nexterp.business.controlling.event.SettlementExecutedEvent> settle(
+            @PathVariable Long id,
+            @RequestParam Long tenantId) {
+        return Result.success(settlementService.executeSettlement(id, tenantId));
     }
 }

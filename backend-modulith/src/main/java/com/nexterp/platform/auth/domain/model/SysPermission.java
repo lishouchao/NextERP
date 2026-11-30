@@ -19,7 +19,7 @@ import java.util.Set;
  */
 @Entity
 @Table(name = "sys_permission", indexes = {
-    @Index(name = "idx_tenant_id", columnList = "tenantId"),
+    @Index(name = "idx_syspermission_tenant_id", columnList = "tenantId"),
     @Index(name = "idx_permission_code", columnList = "permissionCode")
 })
 @Data

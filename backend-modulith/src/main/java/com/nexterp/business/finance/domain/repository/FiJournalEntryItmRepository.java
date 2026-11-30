@@ -58,4 +58,10 @@ public interface FiJournalEntryItmRepository extends JpaRepository<FiJournalEntr
     @Query("UPDATE FiJournalEntryItm i SET i.isDeleted = true " +
            "WHERE i.fiscalYear = :fiscalYear AND i.headerId = :headerId")
     void softDeleteByHeader(@Param("fiscalYear") Integer fiscalYear, @Param("headerId") Long headerId);
+
+    /**
+     * 按复合键定位凭证行 (未清项清账回写)
+     */
+    java.util.Optional<FiJournalEntryItm> findByFiscalYearAndHeaderIdAndLineItemAndTenantIdAndIsDeletedFalse(
+            Integer fiscalYear, Long headerId, Integer lineItem, Long tenantId);
 }
