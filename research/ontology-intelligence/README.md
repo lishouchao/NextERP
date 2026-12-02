@@ -161,7 +161,7 @@ Palantir 明确强调 Ontology **不是"semantic layer"**:薄语义层只做"名
 | 资产 | 位置 | 本体价值 |
 |------|------|---------|
 | SAP DDIC 表结构研究 | `research/sap-database/`(ECC + S/4HANA,9 个模块) | **现成的领域本体素材**:每张表的字段、主键、**检查表(天然外键边)**、数据元素(口径定义) |
-| Spring Modulith 后端 | `backend/modulith/` | 模块边界 = 领域本体边界;应用服务 = 动作(Action);事件 = 交互(Interaction) |
+| Spring Modulith 后端 | `backend-modulith/` | 模块边界 = 领域本体边界;应用服务 = 动作(Action);事件 = 交互(Interaction) |
 | 事件监听器多 Agent 工作流 | 近期提交(事件监听器、SD 控制器、PP 模块) | Agent 已经存在,缺的正是语义接地 |
 | PostgreSQL 设计指南 | `research/sap-database/nexterp-postgresql-design-guide.md` | 数据层落地方案 |
 

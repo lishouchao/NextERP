@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OrgMind · 组织状态面板</title>
+<style>
+  .viz-root {
+    color-scheme: light;
+    --surface-1: #fcfcfb;
+    --page: #f9f9f7;
+    --ink-1: #0b0b0b;
+    --ink-2: #52514e;
+    --ink-muted: #898781;
+    --grid: #e1e0d9;
+    --ring: rgba(11,11,11,0.10);
+    --status-good: #0ca30c;
+    --status-warning: #fab219;
+    --status-critical: #d03b3b;
+    --badge-good-bg: rgba(12,163,12,0.12);
+    --badge-warn-bg: rgba(250,178,25,0.18);
+    --badge-crit-bg: rgba(208,59,59,0.12);
+    --badge-neutral-bg: rgba(82,81,78,0.10);
+    --delta-up: #006300;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz-root {
+      color-scheme: dark;
+      --surface-1: #1a1a19;
+      --page: #0d0d0d;
+      --ink-1: #f0efec;
+      --ink-2: #c3c2b7;
+      --ink-muted: #898781;
+      --grid: #2c2c2a;
+      --ring: rgba(255,255,255,0.10);
+      --status-good: #0ca30c;
+      --status-warning: #fab219;
+      --status-critical: #d03b3b;
+      --badge-good-bg: rgba(12,163,12,0.18);
+      --badge-warn-bg: rgba(250,178,25,0.10);
+      --badge-crit-bg: rgba(208,59,59,0.20);
+      --badge-neutral-bg: rgba(195,194,183,0.10);
+      --delta-up: #0ca30c;
+    }
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: var(--page);
+    color: var(--ink-1);
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 24px 20px 48px; }
+
+  header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
+  h1 { font-size: 20px; font-weight: 650; letter-spacing: -0.01em; }
+  h1 .brand { color: var(--ink-2); font-weight: 500; }
+  .meta { font-size: 12px; color: var(--ink-muted); }
+  .meta .live { color: var(--delta-up); }
+  .meta.err .live { color: var(--status-critical); }
+
+  /* ---- KPI 行(stat tiles) ---- */
+  .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .tile {
+    background: var(--surface-1); border: 1px solid var(--ring); border-radius: 10px;
+    padding: 14px 16px 12px;
+  }
+  .tile .label { font-size: 13px; color: var(--ink-2); }
+  .tile .value { font-size: 32px; font-weight: 600; letter-spacing: -0.02em; margin-top: 2px; }
+  .tile .value .unit { font-size: 15px; font-weight: 500; color: var(--ink-2); margin-right: 2px; }
+  .tile .hint { font-size: 12px; color: var(--ink-muted); margin-top: 4px; }
+
+  /* ---- 卡片 ---- */
+  .card {
+    background: var(--surface-1); border: 1px solid var(--ring); border-radius: 10px;
+    overflow: hidden;
+  }
+  .card h2 { font-size: 14px; font-weight: 600; padding: 12px 16px; border-bottom: 1px solid var(--grid); }
+  .grid-2 { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 860px) { .grid-2 { grid-template-columns: 1fr; } }
+
+  /* ---- 过滤器(单行,位于内容上方) ---- */
+  .filters { display: flex; gap: 4px; padding: 10px 16px 0; flex-wrap: wrap; }
+  .chip {
+    font-size: 12px; padding: 4px 10px; border-radius: 999px; cursor: pointer;
+    border: 1px solid transparent; color: var(--ink-2); background: none;
+  }
+  .chip:hover { background: var(--badge-neutral-bg); }
+  .chip[aria-pressed="true"] { border-color: var(--ring); background: var(--badge-neutral-bg); color: var(--ink-1); font-weight: 600; }
+
+  /* ---- 状态表 ---- */
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th {
+    text-align: left; font-weight: 500; font-size: 12px; color: var(--ink-muted);
+    padding: 8px 16px; border-bottom: 1px solid var(--grid);
+  }
+  td { padding: 8px 16px; border-bottom: 1px solid var(--grid); color: var(--ink-1); }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr:hover { background: var(--badge-neutral-bg); }
+  td.num { font-variant-numeric: tabular-nums; }
+  td .etype { color: var(--ink-2); font-size: 12px; }
+  .empty { padding: 28px 16px; text-align: center; color: var(--ink-muted); font-size: 13px; }
+
+  /* ---- 状态徽章:图标 + 文字,绝不只靠颜色 ---- */
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 12px; font-weight: 550; padding: 2px 10px; border-radius: 999px;
+  }
+  .badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .badge.good     { color: var(--status-good);     background: var(--badge-good-bg); }
+  .badge.warning  { color: var(--status-warning);  background: var(--badge-warn-bg); }
+  .badge.critical { color: var(--status-critical); background: var(--badge-crit-bg); }
+  .badge.neutral  { color: var(--ink-2);           background: var(--badge-neutral-bg); }
+  .badge.critical::before, .badge.warning::before { border-radius: 1px; } /* 非"点"形状提供第二通道 */
+
+  /* ---- 事件流 ---- */
+  .events { list-style: none; max-height: 430px; overflow-y: auto; }
+  .events li {
+    display: flex; justify-content: space-between; gap: 10px;
+    padding: 7px 16px; border-bottom: 1px solid var(--grid); font-size: 12.5px;
+  }
+  .events li:hover { background: var(--badge-neutral-bg); }
+  .events li:last-child { border-bottom: none; }
+  .events .ename { color: var(--ink-1); font-weight: 550; }
+  .events .ename .mod { color: var(--ink-muted); font-weight: 500; }
+  .events .eid { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .events .etime { color: var(--ink-muted); white-space: nowrap; }
+
+  footer { margin-top: 18px; font-size: 12px; color: var(--ink-muted); }
+</style>
+</head>
+<body>
+<div class="viz-root wrap">
+  <header>
+    <h1><span class="brand">OrgMind</span> 组织状态面板</h1>
+    <div class="meta" id="meta"><span class="live">● 实时</span> · 每 3 秒轮询 · <span id="updated">—</span></div>
+  </header>
+
+  <div class="kpi-row">
+    <div class="tile">
+      <div class="label">在手订单额</div>
+      <div class="value"><span class="unit">¥</span><span id="kpi-backlog">—</span></div>
+      <div class="hint">未发货的销售订单净值(sd.backlog.amount)</div>
+    </div>
+    <div class="tile">
+      <div class="label">已开票额</div>
+      <div class="value"><span class="unit">¥</span><span id="kpi-billed">—</span></div>
+      <div class="hint">开票过账累计(sd.billed.amount)</div>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <h2>单据状态</h2>
+      <div class="filters" id="filters">
+        <button class="chip" data-type="ALL" aria-pressed="true">全部</button>
+        <button class="chip" data-type="SD.SalesOrder" aria-pressed="false">销售订单</button>
+        <button class="chip" data-type="SD.Delivery" aria-pressed="false">交货单</button>
+        <button class="chip" data-type="SD.Billing" aria-pressed="false">开票凭证</button>
+        <button class="chip" data-type="SD.CreditCheck" aria-pressed="false">信用检查</button>
+        <button class="chip" data-type="MM.PurchaseOrder" aria-pressed="false">采购订单</button>
+        <button class="chip" data-type="MM.Invoice" aria-pressed="false">发票校验</button>
+        <button class="chip" data-type="MM.Material" aria-pressed="false">物料</button>
+        <button class="chip" data-type="PP.ProductionOrder" aria-pressed="false">生产订单</button>
+        <button class="chip" data-type="PP.Operation" aria-pressed="false">工序</button>
+        <button class="chip" data-type="FI.Company" aria-pressed="false">FI 主数据</button>
+      </div>
+      <table aria-label="单据状态列表">
+        <thead>
+          <tr><th>单据</th><th>状态</th><th>版本</th><th>更新时间</th></tr>
+        </thead>
+        <tbody id="state-body">
+          <tr><td colspan="4" class="empty">加载中…</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>事件流</h2>
+      <ul class="events" id="events">
+        <li><span class="ename">加载中…</span></li>
+      </ul>
+    </div>
+  </div>
+
+  <footer>数据源:OrgMind M0 状态模型(NextERP 领域事件投影) · /api/metrics · /api/state · /api/events/recent</footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var ENTITY_TYPES = ['SD.SalesOrder', 'SD.Delivery', 'SD.Billing', 'SD.CreditCheck',
+    'MM.PurchaseReq', 'MM.PurchaseOrder', 'MM.Invoice', 'MM.Material',
+    'PP.ProductionOrder', 'PP.Operation', 'PP.Bom', 'PP.Routing',
+    'FI.Company', 'FI.ControllingArea', 'FI.ProfitCenter'];
+  var TYPE_LABEL = {
+    'SD.SalesOrder': '销售订单', 'SD.Delivery': '交货单',
+    'SD.Billing': '开票凭证', 'SD.CreditCheck': '信用检查',
+    'MM.PurchaseReq': '采购申请', 'MM.PurchaseOrder': '采购订单',
+    'MM.Invoice': '发票校验', 'MM.Material': '物料',
+    'PP.ProductionOrder': '生产订单', 'PP.Operation': '工序',
+    'PP.Bom': 'BOM', 'PP.Routing': '工艺路线',
+    'FI.Company': '公司', 'FI.ControllingArea': '控制范围', 'FI.ProfitCenter': '利润中心'
+  };
+  /* 状态 → 徽章档位:流转中=neutral,完成=good,拒绝/冻结/删除=critical,警告=warning */
+  var STATUS_BADGE = {
+    'CREATED': 'neutral', 'APPROVED': 'neutral', 'ISSUED': 'neutral', 'GI_POSTED': 'neutral',
+    'OK': 'neutral', 'VERIFIED': 'neutral', 'RUNNING': 'neutral', 'UPDATED': 'neutral',
+    'POSTED': 'good', 'GOODS_RECEIVED': 'good', 'COMPLETED': 'good', 'DETERMINED': 'good',
+    'WA': 'warning',
+    'REJECTED': 'critical', 'BLOCKED': 'critical', 'DELETED': 'critical'
+  };
+  var STATUS_LABEL = { 'GI_POSTED': '已发货', 'OK': '通过', 'WA': '警告', 'BL': '冻结',
+    'GOODS_RECEIVED': '已收货', 'VERIFIED': '已校验', 'RUNNING': '执行中', 'COMPLETED': '完工' };
+
+  var currentType = 'ALL';
+  var lastState = [];
+
+  function compact(n) {
+    if (n == null) return '—';
+    var abs = Math.abs(n);
+    if (abs >= 1e8) return (n / 1e8).toFixed(2) + '亿';
+    if (abs >= 1e4) return (n / 1e4).toFixed(2) + '万';
+    return n.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
+  }
+
+  function hhmm(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    return d.toLocaleTimeString('zh-CN', { hour12: false });
+  }
+
+  function badge(status) {
+    var cls = STATUS_BADGE[status] || 'neutral';
+    var label = STATUS_LABEL[status] || status;
+    return '<span class="badge ' + cls + '">' + label + '</span>';
+  }
+
+  function renderState(rows) {
+    var body = document.getElementById('state-body');
+    if (!rows.length) {
+      body.innerHTML = '<tr><td colspan="4" class="empty">暂无单据</td></tr>';
+      return;
+    }
+    body.innerHTML = rows.map(function (r) {
+      return '<tr>'
+        + '<td><div>' + r.entityKey + '</div><div class="etype">' + (TYPE_LABEL[r.entityType] || r.entityType) + '</div></td>'
+        + '<td>' + badge(r.status) + '</td>'
+        + '<td class="num">v' + r.version + '</td>'
+        + '<td>' + hhmm(r.updatedAt) + '</td>'
+        + '</tr>';
+    }).join('');
+  }
+
+  function renderEvents(events) {
+    var ul = document.getElementById('events');
+    ul.innerHTML = events.map(function (e) {
+      var simple = e.eventType.split('.').pop().replace(/Event$/, '');
+      var mod = e.eventType.split('.')[3] || '';
+      return '<li>'
+        + '<span class="ename"><span class="mod">' + mod + ' · </span>' + simple + '</span>'
+        + '<span class="eid">' + e.eventId + '</span>'
+        + '<span class="etime">' + hhmm(e.ingestedAt) + '</span>'
+        + '</li>';
+    }).join('');
+  }
+
+  function renderKpi(metrics) {
+    var map = {};
+    metrics.forEach(function (m) { map[m.metricKey] = m.value; });
+    document.getElementById('kpi-backlog').textContent = compact(map['sd.backlog.amount']);
+    document.getElementById('kpi-billed').textContent = compact(map['sd.billed.amount']);
+  }
+
+  function fetchJson(url) {
+    return fetch(url).then(function (r) {
+      if (!r.ok) throw new Error(url + ' ' + r.status);
+      return r.json();
+    });
+  }
+
+  function tick() {
+    var stateReqs = ENTITY_TYPES.map(function (t) {
+      return fetchJson('/api/state/' + t).catch(function () { return []; });
+    });
+    Promise.all(stateReqs.concat([fetchJson('/api/metrics'), fetchJson('/api/events/recent')]))
+      .then(function (results) {
+        var rows = [].concat.apply([], results.slice(0, ENTITY_TYPES.length));
+        rows.sort(function (a, b) { return b.updatedAt.localeCompare(a.updatedAt); });
+        lastState = rows;
+        applyFilter();
+        renderKpi(results[ENTITY_TYPES.length] || []);
+        renderEvents(results[ENTITY_TYPES.length + 1] || []);
+        document.getElementById('updated').textContent = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+        document.getElementById('meta').classList.remove('err');
+      })
+      .catch(function () {
+        document.getElementById('meta').classList.add('err');
+        document.querySelector('.meta .live').textContent = '● 连接中断';
+      });
+  }
+
+  function applyFilter() {
+    renderState(currentType === 'ALL' ? lastState : lastState.filter(function (r) {
+      return r.entityType === currentType;
+    }));
+  }
+
+  document.getElementById('filters').addEventListener('click', function (ev) {
+    var btn = ev.target.closest('.chip');
+    if (!btn) return;
+    currentType = btn.dataset.type;
+    document.querySelectorAll('.chip').forEach(function (c) {
+      c.setAttribute('aria-pressed', String(c === btn));
+    });
+    applyFilter();
+  });
+
+  tick();
+  setInterval(tick, 3000);
+})();
+</script>
+</body>
+</html>

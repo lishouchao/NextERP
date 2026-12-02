@@ -250,3 +250,55 @@ SAP 对照:`research/sap-database/` 的表 → OrgMind BusinessObject 的 `sapTa
 **orgmind 侧变更**:投影器消费丰富后的事件上下文(GI/Billing 直接用 orderNumber,无需关联反查);测试数据同步更新,3/3 通过。
 
 **遗留**:响应体 `roles: []`(登录响应从实体集合取 roles,同 bug 2 的懒加载问题,不影响鉴权);驾驶舱最小页面(W3 剩余项,下一步)。
+
+### 2026-11-27 · W3 收尾完成(SD 全事件投影 + 驾驶舱)✅
+
+**投影器全事件覆盖**(SalesOrderProjector 重构):
+
+| 实体 | 状态机 |
+|------|--------|
+| SD.SalesOrder | CREATED → APPROVED / REJECTED → ISSUED → POSTED |
+| SD.Delivery | CREATED → GI_POSTED |
+| SD.Billing | CREATED → POSTED |
+| SD.CreditCheck | 按客户维度,OK / WA / BLOCKED(BL 冻结) |
+
+测试 4/4 通过(新增 documentFlowProjectsAllEntityTypes 覆盖四类实体)。
+
+**驾驶舱最小页面**(`orgmind/src/main/resources/static/index.html`,orgmind 自托管 :8090):
+
+- KPI stat tiles(在手订单额/已开票额,auto-compact 万/亿);
+- 单据状态表(类型过滤 chips + 状态徽章:图标+文字双通道,流转=中性、POSTED=good、REJECTED/BLOCKED=critical、WA=warning);
+- 事件流(最近入湖事件);3 秒轮询,断连提示;
+- 遵循 dataviz 规范:状态色仅用于状态语义(never series)、徽章永带文字、亮暗双模式、tabular-nums 仅用于列。
+
+**本轮 e2e(订单 60000003 含信用检查)**:建单(8×150)→ 信用检查 OK(27.12%)→ 提交 → 审批 → 交货 → 拣配 → 发货 → 开票 → 过账;最终状态 backlog=1000(单 1 遗留)、billed=2200,四类实体全部正确投影,驾驶舱截图验证通过。
+
+**新发现并处置的问题**:
+
+1. 通知模块异步监听器报 `Identity generation isn't supported for composite ids`——FI 凭证实体 `FiJournalEntryHdr/Itm` 的 @IdClass 复合主键含 @GeneratedValue,通知入库失败(既有 bug,异步不阻塞主流程,**记 debt 待修**);
+2. 手工插入的测试数据未赋 `lock_version`(@Version null → 提交 NPE)——已批量置 0,后续种子数据脚本需包含此列。
+
+### 2026-11-27 · W5–W6 完成(全模块投影 + 本体派生 + 覆盖率门禁)✅
+
+**投影器补齐(4 → 7 个,业务事件 30/30 全覆盖)**
+
+| 投影器 | 实体(状态机) | 指标 |
+|--------|--------------|------|
+| SupplyProjector(MM) | PurchaseReq(CREATED→APPROVED)、PurchaseOrder(CREATED→APPROVED→GOODS_RECEIVED)、Invoice(VERIFIED)、Material(CREATED) | mm.receipt.amount、ap.derived.amount、ap.verified.amount |
+| ProductionProjector(PP) | Bom/Routing(CREATED)、ProductionOrder(CREATED→S{n}/IN_PROGRESS)、Operation(RUNNING→COMPLETED) | pp.wip.count |
+| FinanceProjector(FI) | Company / ControllingArea / ProfitCenter(CREATED→UPDATED→DELETED) | —(记账对账列 M1) |
+
+PP 工序事件只带 productionOrderId,投影器以创建事件建立 orderId→orderNo 内存映射回查(M0 内存态,重放可重建)。测试 7/7 通过。
+
+**本体派生流水线(A2 验收达成)**
+
+- `orgmind/tools/derive_ontology.py`:扫描 backend-modulith 源码 → `orgmind/ontology/ontology.json`(以 git commit 为版本);
+- 产出规模:**12 模块、41 事件(业务 30)、104 业务对象、20 关联边(@ManyToOne 等 REFERENCES)、417 动作**(应用服务 public 方法);
+- 每个事件含 record 组件参数 schema + JavaDoc 中文描述;
+- **派生过程即审计**:脚本发现 FI 主数据事件 9 个为此前人工盘点遗漏(业务事件 21 → 30)——证明"本体从代码派生"优于手工维护;
+- `--check` CI 门禁:①业务事件无投影 case → exit 1;②本体漂移(事件/对象集合 diff)→ exit 2。当前 **30/30 PASS**;
+- CI 接入方式:在流水线中执行 `python3 orgmind/tools/derive_ontology.py --check`(仓库暂无 CI 配置,先行本地/提交前执行)。
+
+**驾驶舱扩展**:实体过滤覆盖 15 类(SD/MM/PP/FI),状态徽章新增 GOODS_RECEIVED/VERIFIED/RUNNING/COMPLETED/DELETED 档位。
+
+**遗留(W7)**:MM/PP 在线 e2e(需补 mm:*/pp:* 权限与供应商主数据种子);PP 状态码语义映射;通知模块复合主键 bug;SAP 表映射属性(sapTable)。
