@@ -12,10 +12,17 @@ import com.orgmind.state.MetricService;
 import com.orgmind.state.StateService;
 
 /**
- * SD 销售订单投影器(W1–2 覆盖核心生命周期,对应 docs/14 §4.1 映射表)
+ * SD 销售模块投影器(docs/14 §4.1 映射表,W3 全事件覆盖)
  *
- * <p>状态机:CREATED → APPROVED / REJECTED → ISSUED → POSTED;
- * 指标:sd.backlog.amount(未交付在手订单额)、sd.billed.amount(已开票额)。</p>
+ * <p>实体与状态机:</p>
+ * <ul>
+ *   <li>SD.SalesOrder:CREATED → APPROVED / REJECTED → ISSUED → POSTED</li>
+ *   <li>SD.Delivery:CREATED → GI_POSTED</li>
+ *   <li>SD.Billing:CREATED → POSTED</li>
+ *   <li>SD.CreditCheck:按客户维度记录 OK / WA / BL(冻结)</li>
+ * </ul>
+ *
+ * <p>指标:sd.backlog.amount(在手订单额)、sd.billed.amount(已开票额)。</p>
  */
 @Component
 public class SalesOrderProjector implements Projector {
@@ -23,7 +30,13 @@ public class SalesOrderProjector implements Projector {
     private static final Logger log = LoggerFactory.getLogger(SalesOrderProjector.class);
 
     private static final String EVENT_PACKAGE = "com.nexterp.business.sales.event.";
-    private static final String ENTITY_TYPE = "SD.SalesOrder";
+
+    private static final String ORDER_TYPE = "SD.SalesOrder";
+    private static final String DELIVERY_TYPE = "SD.Delivery";
+    private static final String BILLING_TYPE = "SD.Billing";
+    private static final String CREDIT_TYPE = "SD.CreditCheck";
+    private static final String PRICING_TYPE = "SD.Pricing";
+
     private static final String METRIC_BACKLOG = "sd.backlog.amount";
     private static final String METRIC_BILLED = "sd.billed.amount";
 
@@ -43,50 +56,98 @@ public class SalesOrderProjector implements Projector {
     @Override
     public void apply(EventEnvelope event, JsonNode payload) {
         String simpleName = event.eventType().substring(EVENT_PACKAGE.length());
-        String orderNumber = text(payload, "orderNumber");
         BigDecimal netValue = decimal(payload, "netValue");
 
-        if (orderNumber == null) {
-            log.warn("销售事件缺少 orderNumber,跳过状态投影: {}", event.eventType());
-            return;
-        }
-
         switch (simpleName) {
+            // ---------- 订单生命周期 ----------
             case "SalesOrderCreatedEvent" -> {
-                upsert(event, orderNumber, "CREATED", payload);
+                String orderNumber = text(payload, "orderNumber");
+                if (orderNumber == null) {
+                    return;
+                }
+                upsert(event, ORDER_TYPE, orderNumber, "CREATED", payload);
                 metricService.adjust(event.tenantId(), METRIC_BACKLOG, netValue);
             }
-            case "SalesOrderApprovedEvent" -> upsert(event, orderNumber, "APPROVED", payload);
+            case "SalesOrderApprovedEvent" -> {
+                String orderNumber = text(payload, "orderNumber");
+                if (orderNumber != null) {
+                    upsert(event, ORDER_TYPE, orderNumber, "APPROVED", payload);
+                }
+            }
             case "SalesOrderRejectedEvent" -> {
-                upsert(event, orderNumber, "REJECTED", payload);
-                metricService.adjust(event.tenantId(), METRIC_BACKLOG, negate(netValue));
+                String orderNumber = text(payload, "orderNumber");
+                if (orderNumber != null) {
+                    upsert(event, ORDER_TYPE, orderNumber, "REJECTED", payload);
+                    metricService.adjust(event.tenantId(), METRIC_BACKLOG, negate(netValue));
+                }
+            }
+
+            // ---------- 信用检查(客户维度) ----------
+            case "CreditCheckPerformedEvent" -> {
+                JsonNode customerId = payload.get("customerId");
+                String checkResult = text(payload, "checkResult");
+                if (customerId != null && checkResult != null) {
+                    upsert(event, CREDIT_TYPE, "CUST-" + customerId.asLong(),
+                            "BL".equals(checkResult) ? "BLOCKED" : checkResult, payload);
+                }
+            }
+
+            // ---------- 定价(engine/pricing 发布于 sales 事件包) ----------
+            case "PricingDeterminedEvent" -> {
+                String docNumber = text(payload, "docNumber");
+                if (docNumber != null) {
+                    upsert(event, PRICING_TYPE, docNumber, "DETERMINED", payload);
+                }
+            }
+
+            // ---------- 交货 ----------
+            case "DeliveryCreatedEvent" -> {
+                String deliveryNumber = text(payload, "deliveryNumber");
+                if (deliveryNumber != null) {
+                    upsert(event, DELIVERY_TYPE, deliveryNumber, "CREATED", payload);
+                }
             }
             case "GoodsIssuePostedEvent" -> {
-                // 发货出库:backlog 减少(M0 整单近似,行级精确化列 M1 前置改造)
-                // 事件由生产端补充了 orderNumber / orderNetValue 上下文
+                String deliveryNumber = text(payload, "deliveryNumber");
+                if (deliveryNumber != null) {
+                    upsert(event, DELIVERY_TYPE, deliveryNumber, "GI_POSTED", payload);
+                }
+                // 订单侧:事件由生产端补充 orderNumber / orderNetValue 上下文
+                // backlog 减少(M0 整单近似,行级精确化列 M1 前置改造)
                 String giOrderNumber = text(payload, "orderNumber");
                 BigDecimal giNetValue = decimal(payload, "orderNetValue");
                 if (giOrderNumber != null) {
-                    upsert(event, giOrderNumber, "ISSUED", payload);
+                    upsert(event, ORDER_TYPE, giOrderNumber, "ISSUED", payload);
                     metricService.adjust(event.tenantId(), METRIC_BACKLOG, negate(giNetValue));
-                } else {
-                    log.warn("发货过账事件缺少订单上下文,跳过投影: {}", payload);
+                }
+            }
+
+            // ---------- 开票 ----------
+            case "BillingCreatedEvent" -> {
+                String billingNumber = text(payload, "billingNumber");
+                if (billingNumber != null) {
+                    upsert(event, BILLING_TYPE, billingNumber, "CREATED", payload);
                 }
             }
             case "BillingPostedEvent" -> {
-                // 事件由生产端补充了 orderNumber 上下文
+                String billingNumber = text(payload, "billingNumber");
+                if (billingNumber != null) {
+                    upsert(event, BILLING_TYPE, billingNumber, "POSTED", payload);
+                }
+                // 订单侧:事件由生产端补充 orderNumber 上下文
                 String billOrderNumber = text(payload, "orderNumber");
                 if (billOrderNumber != null) {
-                    upsert(event, billOrderNumber, "POSTED", payload);
+                    upsert(event, ORDER_TYPE, billOrderNumber, "POSTED", payload);
                 }
                 metricService.adjust(event.tenantId(), METRIC_BILLED, netValue);
             }
+
             default -> log.debug("销售事件暂未接线: {}", simpleName);
         }
     }
 
-    private void upsert(EventEnvelope event, String orderNumber, String status, JsonNode payload) {
-        stateService.upsert(event.tenantId(), ENTITY_TYPE, orderNumber, status, payload.toString());
+    private void upsert(EventEnvelope event, String entityType, String entityKey, String status, JsonNode payload) {
+        stateService.upsert(event.tenantId(), entityType, entityKey, status, payload.toString());
     }
 
     private static String text(JsonNode node, String field) {
