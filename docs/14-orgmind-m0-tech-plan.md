@@ -302,3 +302,28 @@ PP 工序事件只带 productionOrderId,投影器以创建事件建立 orderId�
 **驾驶舱扩展**:实体过滤覆盖 15 类(SD/MM/PP/FI),状态徽章新增 GOODS_RECEIVED/VERIFIED/RUNNING/COMPLETED/DELETED 档位。
 
 **遗留(W7)**:MM/PP 在线 e2e(需补 mm:*/pp:* 权限与供应商主数据种子);PP 状态码语义映射;通知模块复合主键 bug;SAP 表映射属性(sapTable)。
+
+---
+
+## 10. M1 进展:Agent 接地
+
+### 2026-12-02 · M1-1 MCP Server 上线 ✅
+
+**`orgmind/mcp/`**(独立 Maven 小模块,纯 Java + Jackson,零额外依赖):
+
+- 手写最小 MCP stdio 协议(JSON-RPC 2.0 换行分隔:initialize / tools/list / tools/call / ping),
+  数据经 HTTP 查 orgmind 查询面(:8090)+ 直读 `ontology/ontology.json`;
+- 五个工具:
+  | 工具 | 用途 |
+  |------|------|
+  | orgmind_metrics | 指标查询(backlog/billed/应付派生/结算/在制…) |
+  | orgmind_state | 实体状态查询(15+ 类型,可按状态过滤) |
+  | orgmind_events | 最近入湖事件流 |
+  | orgmind_ontology | 本体查询(模块/事件 schema/业务对象/动作) |
+  | orgmind_search | 本体关键词检索(中文) |
+- 接入:仓库根 `.mcp.json` 已注册(Claude Code 启动时提示批准一次);
+  环境变量 `ORGMIND_URL` / `ORGMIND_ONTOLOGY` 可覆盖默认;
+- 协议实测:握手(回显客户端协议版本)→ 5 工具枚举 → 三类调用全部返回正确
+  (metrics 实时值、事件参数 schema、中文"信用"检索命中 CreditCheckPerformedEvent)。
+
+**M1 下一步**:50 题业务问题测试集(验收 ≥90%);NL→本体概念映射;输出侧校验。
