@@ -74,9 +74,32 @@ public class HrWageType extends TenantAwareEntity {
 
     /**
      * 计算公式
+     *
+     * @deprecated E4 起以结构化估值特征(valuationBase/baseWageTypeCode/operator)为准,本列保留不解析
      */
+    @Deprecated
     @Column(name = "calc_formula", length = 500)
     private String calcFormula;
+
+    /**
+     * ── 结构化估值特征 (E4,对标 T512W 范式,不用表达式 DSL) ──
+     * 估值基准: 1 固定额 / 2 IT0008 项 / 3 月度统计值 / 4 社保基数 / 5 公积金基数
+     *          / 6 前序工资类型(拓扑排序依据) / 7 应税剩余
+     */
+    @Column(name = "valuation_base", length = 1)
+    private Integer valuationBase;
+
+    /**
+     * 基准载荷 (valuationBase=2 时为 IT0008 键;=3 时为统计键;=6 时为前序工资类型编码)
+     */
+    @Column(name = "base_wage_type_code", length = 8)
+    private String baseWageTypeCode;
+
+    /**
+     * 运算符: ADD / SUBTRACT / MULTIPLY_RATIO / TAX_PROGRESSIVE
+     */
+    @Column(name = "operator", length = 16)
+    private String operator;
 
     /**
      * 基数上限

@@ -238,37 +238,55 @@ public class HrmEmployee extends TenantAwareEntity {
 
     /**
      * 基本工资
+     *
+     * @deprecated E4 起以 IT0008(HrIt0008BasicPay)为准,薪资引擎只读 IT0008;本列下版本删除
      */
+    @Deprecated
     @Column(name = "base_salary", precision = 19, scale = 2)
     private BigDecimal baseSalary;
 
     /**
      * 岗位工资
+     *
+     * @deprecated E4 起以 IT0008 为准;本列下版本删除
      */
+    @Deprecated
     @Column(name = "position_salary", precision = 19, scale = 2)
     private BigDecimal positionSalary;
 
     /**
      * 绩效工资
+     *
+     * @deprecated E4 起以 IT0008 为准;本列下版本删除
      */
+    @Deprecated
     @Column(name = "performance_salary", precision = 19, scale = 2)
     private BigDecimal performanceSalary;
 
     /**
      * 津贴
+     *
+     * @deprecated E4 起以 IT0008 为准;本列下版本删除
      */
+    @Deprecated
     @Column(name = "allowance", precision = 19, scale = 2)
     private BigDecimal allowance;
 
     /**
      * 社保个人部分
+     *
+     * @deprecated E4 起以 IT0591 为准;本列下版本删除
      */
+    @Deprecated
     @Column(name = "social_security_personal", precision = 19, scale = 2)
     private BigDecimal socialSecurityPersonal;
 
     /**
      * 公积金个人部分
+     *
+     * @deprecated E4 起以 IT0592 为准;本列下版本删除
      */
+    @Deprecated
     @Column(name = "housing_fund_personal", precision = 19, scale = 2)
     private BigDecimal housingFundPersonal;
 
