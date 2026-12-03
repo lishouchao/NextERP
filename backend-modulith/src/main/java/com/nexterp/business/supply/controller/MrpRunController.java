@@ -25,6 +25,7 @@ public class MrpRunController {
 
     private final MrpOrchestrationService mrpOrchestrationService;
     private final MrpRunHeaderRepository runHeaderRepository;
+    private final com.nexterp.engine.mrp.domain.repository.MrpPlannedOrderRepository plannedOrderRepository;
 
     /**
      * 执行 MRP Run
@@ -40,6 +41,16 @@ public class MrpRunController {
     }
 
     /**
+     * 运行历史列表
+     */
+    @GetMapping("/runs")
+    @PreAuthorize("hasAuthority('mm:mrp:view')")
+    public Result<List<MrpRunHeader>> listRuns(@RequestParam Long tenantId) {
+        return Result.success(runHeaderRepository
+                .findByTenantIdAndIsDeletedFalseOrderByStartedAtDesc(tenantId));
+    }
+
+    /**
      * 查询运行结果
      */
     @GetMapping("/runs/{runNo}")
@@ -48,5 +59,17 @@ public class MrpRunController {
         MrpRunHeader header = runHeaderRepository.findByRunNoAndIsDeletedFalse(runNo)
                 .orElseThrow(() -> new BusinessException("MRP 运行不存在: " + runNo));
         return Result.success(header);
+    }
+
+    /**
+     * 运行的计划订单 (展开行明细)
+     */
+    @GetMapping("/runs/{runNo}/planned-orders")
+    @PreAuthorize("hasAuthority('mm:mrp:view')")
+    public Result<java.util.List<com.nexterp.engine.mrp.domain.model.MrpPlannedOrder>> getPlannedOrders(
+            @PathVariable String runNo) {
+        MrpRunHeader header = runHeaderRepository.findByRunNoAndIsDeletedFalse(runNo)
+                .orElseThrow(() -> new BusinessException("MRP 运行不存在: " + runNo));
+        return Result.success(plannedOrderRepository.findByRunHeaderIdAndIsDeletedFalse(header.getId()));
     }
 }

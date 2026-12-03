@@ -92,7 +92,7 @@ public class HrWageType extends TenantAwareEntity {
     /**
      * 基准载荷 (valuationBase=2 时为 IT0008 键;=3 时为统计键;=6 时为前序工资类型编码)
      */
-    @Column(name = "base_wage_type_code", length = 8)
+    @Column(name = "base_wage_type_code", length = 30)
     private String baseWageTypeCode;
 
     /**

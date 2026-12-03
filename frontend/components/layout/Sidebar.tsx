@@ -7,6 +7,7 @@ import { Layout, Menu } from 'antd';
 import {
   DashboardOutlined,
   AppstoreOutlined,
+  PieChartOutlined,
   TeamOutlined,
   DollarOutlined,
   ShoppingCartOutlined,
@@ -40,7 +41,8 @@ const menuItems = [
       { key: '/hrm/actions', label: '人事措施', href: '/hrm/actions' },
       { key: '/hrm/attendance', label: '考勤管理', href: '/hrm/attendance' },
       { key: '/hrm/leave', label: '请假管理', href: '/hrm/leave' },
-      { key: '/hrm/payroll', label: '薪酬管理', href: '/hrm/payroll' },
+      { key: '/hrm/payroll', label: '薪资运行', href: '/hrm/payroll' },
+      { key: '/hrm/wage-types', label: '工资项配置', href: '/hrm/wage-types' },
     ],
   },
   {
@@ -56,6 +58,8 @@ const menuItems = [
       { key: '/finance/assets', label: '固定资产', href: '/finance/assets' },
       { key: '/finance/periods', label: '期末结账', href: '/finance/periods' },
       { key: '/finance/reports', label: '财务报表', href: '/finance/reports' },
+      { key: '/finance/posting-rules', label: '自动记账规则', href: '/finance/posting-rules' },
+      { key: '/finance/open-items', label: '未清项账龄', href: '/finance/open-items' },
     ],
   },
   {
@@ -65,6 +69,7 @@ const menuItems = [
     children: [
       { key: '/supply/inventory', label: '库存管理', href: '/supply/inventory' },
       { key: '/supply/purchase', label: '采购管理', href: '/supply/purchase' },
+      { key: '/supply/mrp', label: 'MRP 运行', href: '/supply/mrp' },
     ],
   },
   {
@@ -74,6 +79,7 @@ const menuItems = [
     children: [
       { key: '/sales/orders', label: '订单管理', href: '/sales/orders' },
       { key: '/sales/customers', label: '客户管理', href: '/sales/customers' },
+      { key: '/sales/pricing', label: '定价配置', href: '/sales/pricing' },
     ],
   },
   {
@@ -83,6 +89,14 @@ const menuItems = [
     children: [
       { key: '/production/orders', label: '生产工单', href: '/production/orders' },
       { key: '/production/bom', label: 'BOM 管理', href: '/production/bom' },
+    ],
+  },
+  {
+    key: '/controlling',
+    icon: <PieChartOutlined />,
+    label: '成本控制',
+    children: [
+      { key: '/controlling/costing', label: '成本滚算', href: '/controlling/costing' },
     ],
   },
   {

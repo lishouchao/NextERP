@@ -26,6 +26,40 @@ public class FiOpenItemController {
     private final FiOpenItemService openItemService;
 
     /**
+     * 未清项明细列表
+     */
+    @GetMapping
+    @PreAuthorize("hasAuthority('finance:open-item:view')")
+    public Result<java.util.List<com.nexterp.business.finance.domain.model.FiOpenItem>> listOpenItems(
+            @RequestParam Long tenantId,
+            @RequestParam String openItemType,
+            @RequestParam(required = false) Long partnerId) {
+        java.util.List<com.nexterp.business.finance.domain.model.FiOpenItem> items = openItemService
+                .listOpenItems(tenantId, openItemType, partnerId);
+        return Result.success(items);
+    }
+
+    /**
+     * 清账 (回写凭证行三字段+开项 CLEARED+发事件)
+     */
+    @PostMapping("/clear")
+    @PreAuthorize("hasAuthority('finance:open-item:clear')")
+    public Result<Void> clearItems(@RequestParam Long tenantId,
+                                   @RequestParam Integer clearingFiscalYear,
+                                   @RequestParam Long clearingDocId,
+                                   @RequestBody java.util.List<OpenItemRefRequest> refs) {
+        java.util.List<FiOpenItemService.OpenItemRef> refList = refs.stream()
+                .map(r -> FiOpenItemService.OpenItemRef.builder()
+                        .refFiscalYear(r.getRefFiscalYear())
+                        .refEntryId(r.getRefEntryId())
+                        .refLineItem(r.getRefLineItem())
+                        .build())
+                .toList();
+        openItemService.clearItems(tenantId, refList, clearingFiscalYear, clearingDocId);
+        return Result.success();
+    }
+
+    /**
      * 账龄分析 (四桶: 0-30/31-60/61-90/90+,按伙伴聚合)
      */
     @GetMapping("/aging")
@@ -35,5 +69,15 @@ public class FiOpenItemController {
             @RequestParam String openItemType,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asOfDate) {
         return Result.success(openItemService.getAging(tenantId, openItemType, asOfDate));
+    }
+
+    /**
+     * 清账引用请求体
+     */
+    @lombok.Data
+    public static class OpenItemRefRequest {
+        private Integer refFiscalYear;
+        private Long refEntryId;
+        private Integer refLineItem;
     }
 }

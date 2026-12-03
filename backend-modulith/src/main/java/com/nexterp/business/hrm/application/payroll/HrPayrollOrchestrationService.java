@@ -103,7 +103,7 @@ public class HrPayrollOrchestrationService {
         for (HrmEmployee employee : employees) {
             EmployeeCalcInput input = buildInput(tenantId, employee, run, wageTypes, brackets);
             EmployeeCalcOutput output = payrollEngineService.calculate(input);
-            persistResult(tenantId, run, employee, output);
+            persistResult(tenantId, run, employee, output, wageTypes);
 
             totalGross = totalGross.add(output.getGrossPay());
             totalDeduction = totalDeduction.add(output.getTotalDeduction());
@@ -294,7 +294,7 @@ public class HrPayrollOrchestrationService {
      * 落员工结果 (HrPayrollResult + 逐工资类型 HrPayrollItem 行)
      */
     private void persistResult(Long tenantId, HrPayrollRun run, HrmEmployee employee,
-                               EmployeeCalcOutput output) {
+                               EmployeeCalcOutput output, List<HrWageType> wageTypes) {
         HrPayrollResult result = HrPayrollResult.builder()
                 .batchNo(run.getBatchNo())
                 .employeeId(employee.getId())
@@ -318,6 +318,10 @@ public class HrPayrollOrchestrationService {
         List<HrPayrollItem> items = output.getLines().stream()
                 .map(l -> (HrPayrollItem) HrPayrollItem.builder()
                         .payrollResultId(resultId)
+                        .employeeId(employee.getId())
+                        .employeeNo(employee.getEmployeeNo())
+                        .payrollPeriod(run.getPayrollPeriod())
+                        .wageTypeId(resolveWageTypeId(wageTypes, l.getWageTypeCode()))
                         .wageTypeCode(l.getWageTypeCode())
                         .wageTypeName(l.getWageTypeName())
                         .wageCategory(l.getWageCategory())
@@ -330,5 +334,12 @@ public class HrPayrollOrchestrationService {
                         .build())
                 .toList();
         payrollItemService.batchCreate(items);
+    }
+
+    private Long resolveWageTypeId(List<HrWageType> wageTypes, String code) {
+        return wageTypes.stream()
+                .filter(w -> code.equals(w.getWageTypeCode()))
+                .map(HrWageType::getId)
+                .findFirst().orElse(null);
     }
 }

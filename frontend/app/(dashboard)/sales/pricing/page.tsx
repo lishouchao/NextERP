@@ -11,7 +11,7 @@ import {
   Space,
   Row,
   Col,
-  Statistic,
+  Statistic, Segmented,
   Tag,
   Modal,
   InputNumber,
@@ -41,6 +41,8 @@ import {
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { conditionApi } from '@/lib/api/sales';
+import { pricingConfigApi } from '@/lib/api/engine';
+import type { PricingConditionType, PricingAccessStep, PricingProcedure, PricingProcedureStep } from '@/types/engine';
 
 const { RangePicker } = DatePicker;
 
@@ -68,6 +70,12 @@ export default function PricingPage() {
   const [loading, setLoading] = useState(false);
   const [conditions, setConditions] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState('all');
+  const [viewMode, setViewMode] = useState<string | number>('records');
+  const [condTypes, setCondTypes] = useState<Partial<PricingConditionType>[]>([]);
+  const [accessSteps, setAccessSteps] = useState<PricingAccessStep[]>([]);
+  const [procedureSteps, setProcedureSteps] = useState<PricingProcedureStep[]>([]);
+  const [accessSeqCode, setAccessSeqCode] = useState('AK004');
+  const [procedureCode, setProcedureCode] = useState('RVAA01');
   const [createModalVisible, setCreateModalVisible] = useState(false);
   const [detailModalVisible, setDetailModalVisible] = useState(false);
   const [selectedCondition, setSelectedCondition] = useState<any | null>(null);
@@ -246,6 +254,69 @@ export default function PricingPage() {
           </Space>
         }
       >
+        <Segmented
+          value={viewMode}
+          onChange={(v) => setViewMode(v as string)}
+          options={[
+            { label: '条件记录 (KONP)', value: 'records' },
+            { label: '引擎配置 (T685/T682/T683)', value: 'config' },
+          ]}
+          style={{ marginBottom: 16 }}
+        />
+        {viewMode === 'config' ? (
+          <>
+            <Tabs
+              items={[
+                { key: 'condTypes', label: '条件类型 (T685)' },
+                { key: 'accessSteps', label: '存取序列 (T682)' },
+                { key: 'procedure', label: '定价过程 (T683/T683S)' },
+              ]}
+            />
+            <Table
+              size="small"
+              rowKey={(r: any) => r.conditionTypeCode ?? r.id ?? Math.random()}
+              dataSource={condTypes as any[]}
+              pagination={false}
+              columns={[
+                { title: '条件类型', dataIndex: 'conditionTypeCode' },
+                { title: '名称', dataIndex: 'conditionTypeName' },
+                { title: '存取序列', dataIndex: 'accessSequenceCode' },
+                { title: '计算类型', dataIndex: 'calculationType' },
+                { title: '类别', dataIndex: 'condClass' },
+                { title: '统计', dataIndex: 'isStatistics', render: (v: boolean) => (v ? '是' : '否') },
+                { title: '强制', dataIndex: 'isMandatory', render: (v: boolean) => (v ? '是' : '否') },
+              ]}
+              style={{ marginBottom: 24 }}
+            />
+            <h4>存取序列步骤: {accessSeqCode}(降特异性检索)</h4>
+            <Table
+              size="small"
+              rowKey="id"
+              dataSource={accessSteps}
+              pagination={false}
+              columns={[
+                { title: '步骤', dataIndex: 'stepNo', width: 80 },
+                { title: '维度字段', dataIndex: 'fieldName' },
+                { title: '必须命中', dataIndex: 'isRequired', render: (v: boolean) => (v ? '是' : '否') },
+              ]}
+              style={{ marginBottom: 24 }}
+            />
+            <h4>定价过程步骤: {procedureCode}(RVAA01 标准过程)</h4>
+            <Table
+              size="small"
+              rowKey="id"
+              dataSource={procedureSteps}
+              pagination={false}
+              columns={[
+                { title: '步骤号', dataIndex: 'stepNo', width: 80 },
+                { title: '条件类型', dataIndex: 'conditionTypeCode' },
+                { title: '小计键', dataIndex: 'subTotalKey' },
+                { title: '启用', dataIndex: 'isActive', render: (v: boolean) => (v ? '是' : '否') },
+              ]}
+            />
+          </>
+        ) : (
+        <>
         <Tabs
           activeKey={activeTab}
           onChange={setActiveTab}
@@ -331,6 +402,8 @@ export default function PricingPage() {
           scroll={{ x: 1400 }}
           pagination={{ defaultPageSize: 20, showSizeChanger: true }}
         />
+        </>
+        )}
       </Card>
 
       {/* 新建条件记录弹窗 */}

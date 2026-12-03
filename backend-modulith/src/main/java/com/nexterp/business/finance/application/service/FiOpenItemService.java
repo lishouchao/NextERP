@@ -131,6 +131,18 @@ public class FiOpenItemService {
     }
 
     /**
+     * 未清项明细列表 (清账操作页数据源)
+     */
+    public java.util.List<com.nexterp.business.finance.domain.model.FiOpenItem> listOpenItems(
+            Long tenantId, String openItemType, Long partnerId) {
+        return openItemRepository
+                .findByTenantIdAndOpenItemTypeAndClearingStatusAndIsDeletedFalse(
+                        tenantId, openItemType, "OPEN").stream()
+                .filter(i -> partnerId == null || partnerId.equals(i.getPartnerId()))
+                .toList();
+    }
+
+    /**
      * 账龄分析(四桶: 0-30 / 31-60 / 61-90 / 90+),按伙伴聚合
      */
     public List<Map<String, Object>> getAging(Long tenantId, String openItemType, LocalDate asOfDate) {

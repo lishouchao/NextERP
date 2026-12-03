@@ -29,12 +29,12 @@ public class HrPayrollMasterDataSeed implements ApplicationRunner {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void run(ApplicationArguments args) {
-        // 1001 基本工资:固定金额
+        // 1001 基本工资:估值基准=IT0008 basicSalary
         seed("1001", "基本工资", "1", "1", null, null,
-                null, null, null, "D", 10, true, true, true);
-        // 1002 岗位工资:固定金额
+                2, "basicSalary", null, "D", 10, true, true, true);
+        // 1002 岗位工资:估值基准=IT0008 positionSalary
         seed("1002", "岗位工资", "1", "1", null, null,
-                null, null, null, "D", 20, true, true, true);
+                2, "positionSalary", null, "D", 20, true, true, true);
         // 1003 绩效工资:比例 × IT0008 performanceTotal
         seed("1003", "绩效工资", "1", "2", new BigDecimal("100"), null,
                 2, "performanceTotal", null, "D", 30, true, true, true);

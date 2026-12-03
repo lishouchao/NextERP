@@ -20,6 +20,16 @@ import org.springframework.web.bind.annotation.*;
 public class HrPayrollRunController {
 
     private final HrPayrollOrchestrationService payrollOrchestrationService;
+    private final com.nexterp.engine.payroll.domain.repository.HrPayrollRunRepository runRepository;
+
+    /**
+     * 运行历史列表
+     */
+    @GetMapping
+    @PreAuthorize("hasAuthority('hr:payroll:view')")
+    public Result<java.util.List<HrPayrollRun>> listRuns(@RequestParam Long tenantId) {
+        return Result.success(runRepository.findByTenantIdAndIsDeletedFalseOrderByStartedAtDesc(tenantId));
+    }
 
     /**
      * 创建薪资运行 (status=RELEASED)

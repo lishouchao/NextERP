@@ -16,4 +16,6 @@ public interface HrPayrollRunRepository extends TenantAwareRepository<HrPayrollR
     Optional<HrPayrollRun> findByRunNoAndIsDeletedFalse(String runNo);
 
     List<HrPayrollRun> findByPayrollPeriodAndCompanyCodeAndIsDeletedFalse(String payrollPeriod, String companyCode);
+
+    List<HrPayrollRun> findByTenantIdAndIsDeletedFalseOrderByStartedAtDesc(Long tenantId);
 }
